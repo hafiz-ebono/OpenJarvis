@@ -287,7 +287,9 @@ def test_wrap_write_tools_interactive_proposes(store):
     read, write = FakeTool("get_card"), FakeTool("add_comment")
     out = wrap_write_tools([read, write], {"add_comment"}, store, interactive=True)
     assert out[0] is read
-    assert isinstance(out[1], ProposeTool)
+    from openjarvis.tools import proposals  # resolve at call time (reloads)
+
+    assert isinstance(out[1], proposals.ProposeTool)
     assert [t.spec.name for t in out] == ["get_card", "propose_add_comment"]
 
 
