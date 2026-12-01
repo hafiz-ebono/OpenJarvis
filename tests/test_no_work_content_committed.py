@@ -5,7 +5,8 @@ Scans everything this branch adds relative to a base ref, across every commit
 ``$LEAK_GUARD_BASE`` if set, else whichever merge-base with ``upstream/main``
 or ``origin/main`` is fewest commits behind ``HEAD``. If the base cannot be
 resolved (or git is missing) the scan is skipped locally and FAILS when ``$CI``
-is set, so it cannot be silently dead in CI.
+is set, so it cannot be silently dead in CI. The one CI exception is a shallow
+checkout, which has no history to compare against: that case is skipped.
 """
 
 from __future__ import annotations
@@ -305,15 +306,68 @@ def test_scan_flags_rename_into_forbidden_dir_and_unusual_names(tmp_path):
 # ---- the real guard -------------------------------------------------------
 
 
+def unavailable_outcome(repo: Path, exc: BaseUnavailable) -> tuple[str, str]:
+    """("fail" | "skip", message) for a base that cannot be resolved."""
+    if not os.environ.get("CI"):
+        return "skip", str(exc)
+    try:
+        shallow = _git(repo, "rev-parse", "--is-shallow-repository").strip() == "true"
+    except (BaseUnavailable, subprocess.CalledProcessError):
+        shallow = False
+    if shallow:
+        return "skip", f"shallow CI checkout has no base history to scan: {exc}"
+    return "fail", f"leak guard cannot run in CI: {exc}"
+
+
 def test_tracked_files_have_no_secrets():
     try:
         base = resolve_base(ROOT)
     except BaseUnavailable as exc:
-        if os.environ.get("CI"):
-            pytest.fail(f"leak guard cannot run in CI: {exc}")
-        pytest.skip(str(exc))
+        outcome, message = unavailable_outcome(ROOT, exc)
+        (pytest.fail if outcome == "fail" else pytest.skip)(message)
     hits = scan_repo(ROOT, base)
     assert not hits, "possible leaks:\n" + "\n".join(hits)
+
+
+def _no_base_outcome(repo: Path, monkeypatch, ci: str | None) -> str:
+    monkeypatch.delenv("LEAK_GUARD_BASE", raising=False)
+    monkeypatch.delenv("CI", raising=False)
+    if ci:
+        monkeypatch.setenv("CI", ci)
+    with pytest.raises(BaseUnavailable) as exc:
+        resolve_base(repo)
+    return unavailable_outcome(repo, exc.value)[0]
+
+
+def _shallow_clone(repo: Path, dest: Path) -> Path:
+    subprocess.run(
+        ["git", "clone", "-q", "--depth", "1", repo.as_uri(), str(dest)],
+        check=True,
+        capture_output=True,
+    )
+    # a clone's origin/main would resolve; CI's checkout has none
+    _git(dest, "update-ref", "-d", "refs/remotes/origin/main")
+    return dest
+
+
+def test_no_base_in_shallow_ci_checkout_is_skipped(tmp_path, monkeypatch):
+    (tmp_path / "src").mkdir()
+    src = _repo(tmp_path / "src")
+    (src / "more.txt").write_text("more\n")
+    _commit(src, "second")
+    shallow = _shallow_clone(src, tmp_path / "shallow")
+    assert _git(shallow, "rev-parse", "--is-shallow-repository").strip() == "true"
+    assert _no_base_outcome(shallow, monkeypatch, "true") == "skip"
+
+
+def test_no_base_in_full_ci_checkout_fails(tmp_path, monkeypatch):
+    repo = _repo(tmp_path)
+    assert _git(repo, "rev-parse", "--is-shallow-repository").strip() == "false"
+    assert _no_base_outcome(repo, monkeypatch, "true") == "fail"
+
+
+def test_no_base_outside_ci_is_skipped(tmp_path, monkeypatch):
+    assert _no_base_outcome(_repo(tmp_path), monkeypatch, None) == "skip"
 
 
 def test_gitignore_covers_ai_tooling_dirs():
