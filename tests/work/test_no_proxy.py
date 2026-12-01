@@ -175,3 +175,50 @@ def test_proxy_still_honoured_when_off(work_off, dead_proxy, server):
     assert not OllamaEmbedder(model="m", host=server).is_available()
     assert asyncio.run(cloud_router.list_local_models()) == []
     assert _stats_from_metrics_url(f"{server}/metrics", "vllm-pearl")[1]
+
+
+@pytest.mark.parametrize("on", [True, False])
+def test_local_urlopen_refuses_non_http(request, tmp_path, on):
+    request.getfixturevalue("work_on" if on else "work_off")
+    from urllib.request import Request
+
+    from openjarvis.work.policy import local_urlopen
+
+    target = tmp_path / "secret.txt"
+    target.write_text("x")
+    for url in (target.as_uri(), "ftp://example.invalid/x"):
+        for req in (url, Request(url)):
+            with pytest.raises(ValueError):
+                local_urlopen(req, 1)
+
+
+@pytest.mark.parametrize("on", [True, False])
+def test_local_urlopen_allows_loopback_http(request, monkeypatch, on):
+    request.getfixturevalue("work_on" if on else "work_off")
+    # urlopen caches a global opener built from the proxy variables of an earlier test.
+    monkeypatch.setattr("urllib.request._opener", None)
+    import threading
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+    from urllib.request import Request
+
+    from openjarvis.work.policy import local_urlopen
+
+    class H(BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(b"ok")
+
+        def log_message(self, *a):
+            pass
+
+    srv = HTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        url = f"http://127.0.0.1:{srv.server_port}/"
+        for req in (url, Request(url)):
+            with local_urlopen(req, 5) as r:
+                assert r.read() == b"ok"
+    finally:
+        srv.shutdown()
+        srv.server_close()

@@ -205,9 +205,13 @@ def local_requests_options() -> dict[str, Any]:
 
 
 def local_urlopen(request: str | Request, timeout: float) -> Any:
-    """The same for ``urllib``."""
+    """The same for ``urllib``. Only http(s) URLs: ``file:`` is refused."""
+    url = request.full_url if isinstance(request, Request) else request
+    if urlsplit(url).scheme not in ("http", "https"):
+        raise ValueError("local_urlopen only opens http(s) URLs")
     if not work_mode():
-        return urlopen(request, timeout=timeout)
+        # nosemgrep: python.lang.security.audit.dynamic-urllib-use-detected.dynamic-urllib-use-detected  # noqa: E501
+        return urlopen(request, timeout=timeout)  # scheme checked above
     return build_opener(ProxyHandler({})).open(request, timeout=timeout)
 
 
