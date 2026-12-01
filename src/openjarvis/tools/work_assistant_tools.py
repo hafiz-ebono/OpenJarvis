@@ -44,27 +44,14 @@ from openjarvis.tools.proposals import (
     run_approved,
     wrap_write_tools,
 )
+from openjarvis.work.free_list import TRELLO_READ_TOOLS, TRELLO_SERVER
 
 logger = logging.getLogger(__name__)
 
-TRELLO_SERVER = "trello"
 MAIL_DRAFT_TOOL = "save_mail_draft"
 
 # Trello writes the agent may propose (create card, move card, comment).
 GATED_TRELLO_WRITES = ("add_card_to_list", "move_card", "add_comment")
-
-# The only MCP tools exposed raw: the recorded read tools of
-# @delorenj/mcp-server-trello 1.8.1 (a test checks the recorded list).
-TRELLO_READ_TOOLS = frozenset(
-    {
-        "list_boards", "list_workspaces", "list_boards_in_workspace", "get_lists",
-        "get_cards_by_list_id", "get_card", "get_my_cards", "get_card_comments",
-        "get_card_history", "get_recent_activity", "get_checklist_items",
-        "get_checklist_by_name", "find_checklist_items_by_description",
-        "get_acceptance_criteria", "get_board_labels", "get_board_members",
-        "get_board_custom_fields", "get_active_board_info",
-    }
-)  # fmt: skip
 
 # Every non-read tool of @delorenj/mcp-server-trello 1.8.1 (mirrors the
 # test-owned list in tests/mcp/test_trello_readonly_config.py).

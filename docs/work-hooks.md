@@ -109,6 +109,16 @@ of them work-mode hooks.
 |---|---|---|---|
 | `security/capabilities.py` | `DEFAULT_TOOL_CAPABILITIES` | adds `save_mail_draft` | `tests/security/test_capabilities.py::TestCapabilityPolicy::test_every_registered_builtin_has_an_explicit_inventory_entry` |
 
+## Approval gate
+
+| File | Function | What it calls | Covering test |
+|---|---|---|---|
+| `tools/mcp_adapter.py` | `MCPToolAdapter.__init__`, `MCPToolProvider.__init__` | `server` argument/attribute (provenance for the free list; no call) | `test_free_list.py::test_loader_tags_server_name` |
+| `mcp/loader.py` | `load_mcp_tools_from_config` | `MCPToolProvider(client, server=name)` | `test_free_list.py::test_every_mcp_build_site_passes_server[mcp/loader.py]`, `test_free_list.py::test_loader_tags_server_name` |
+| `system/builder.py` | MCP tool build | `MCPToolProvider(client, server=name)` | `test_free_list.py::test_every_mcp_build_site_passes_server[system/builder.py]` |
+| `server/agent_manager_routes.py` | MCP tool build | `MCPToolProvider(client, server=name)` | `test_free_list.py::test_every_mcp_build_site_passes_server[server/agent_manager_routes.py]` |
+| `tools/work_assistant_tools.py` | `TRELLO_READ_TOOLS` | imported from `work/free_list.py` (list moved, no logic) | `test_free_list.py::test_trello_read_list_is_the_work_tools_one` |
+
 ## Updating from upstream
 
 1. Fetch upstream and merge it into a new branch of the fork, in its own

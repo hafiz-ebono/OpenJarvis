@@ -760,7 +760,7 @@ def _get_mcp_tools_locked(
                 break
             client.initialize()
 
-            provider = MCPToolProvider(client)
+            provider = MCPToolProvider(client, server=name)
             discovered = provider.discover()
 
             # Per-server tool filtering
