@@ -119,26 +119,53 @@ def test_trello_read_list_is_the_work_tools_one():
     assert work_assistant_tools.TRELLO_READ_TOOLS is TRELLO_READ_TOOLS
 
 
+_BANNED = {
+    Capability.NETWORK_FETCH,
+    Capability.CODE_EXECUTE,
+    Capability.CHANNEL_SEND,
+    Capability.FILE_WRITE,
+    Capability.SCHEDULE_CREATE,
+    Capability.TOOL_INVOKE,
+    Capability.SYSTEM_ADMIN,
+}
+# agent_list takes no parameters and returns only id/type/status/created time
+# from an in-memory dict, so its SYSTEM_ADMIN inventory entry is exempt.
+_EXEMPT = {"agent_list": {Capability.SYSTEM_ADMIN}}
+
+
+def _violations(name, tool):
+    caps = {Capability(c) for c in canonical_tool_capabilities(tool)}
+    return caps & _BANNED - _EXEMPT.get(name, set())
+
+
 def test_no_free_tool_can_reach_network_or_db():
-    reg = _registered()
-    banned = {
-        Capability.NETWORK_FETCH,
-        Capability.CODE_EXECUTE,
-        Capability.CHANNEL_SEND,
-        Capability.FILE_WRITE,
-        Capability.SCHEDULE_CREATE,
-    }
     import importlib
 
+    reg = _registered()
     for name in [*FREE_BUILTINS, *FREE_WHEN_USER_PRESENT]:
         module, cls = reg[name]
         tool = getattr(importlib.import_module(module), cls)()
-        caps = {Capability(c) for c in canonical_tool_capabilities(tool)}
-        assert not caps & banned, (name, caps)
+        assert not _violations(name, tool), name
+    # knowledge_sql is MEMORY_READ in the capability inventory, so only this
+    # name check keeps it (and db_query) out of the free list.
     assert FREE_BUILTINS.keys().isdisjoint(
         {"http_request", "web_search", "db_query", "knowledge_sql",
          "browser_navigate", "channel_send"}
     )  # fmt: skip
+
+
+def test_capability_check_catches_invoke_and_admin():
+    class Future(BaseTool):
+        @property
+        def spec(self):
+            return ToolSpec(name="future_builtin", description="d")
+
+        def execute(self, **p):
+            return ToolResult(tool_name="future_builtin", content="")
+
+    Future.__module__ = "openjarvis.tools.future"  # uninventoried -> SYSTEM_ADMIN
+    assert Capability.SYSTEM_ADMIN in _violations("future_builtin", Future())
+    assert Capability.TOOL_INVOKE in _violations("x", _mcp("x", "trello"))
 
 
 def test_duplicate_names():
@@ -186,3 +213,16 @@ def test_loader_tags_server_name(monkeypatch):
     cfg = SimpleNamespace(enabled=True, servers=[{"name": "trello", "command": "x"}])
     tools, _ = loader.load_mcp_tools_from_config(cfg)
     assert [t.server for t in tools] == ["trello"]
+
+
+def test_no_unscoped_mcp_build_site_in_src():
+    import re
+
+    pat = re.compile(r"(?<!class )\bMCPTool(?:Provider|Adapter)\(([^)]*)\)")
+    bad = [
+        f"{path.relative_to(SRC)}: {m.group(0)}"
+        for path in SRC.rglob("*.py")
+        for m in pat.finditer(path.read_text())
+        if "server" not in m.group(1)
+    ]
+    assert bad == []

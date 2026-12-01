@@ -109,6 +109,8 @@ KNOWN_GATED = frozenset(
 STATELESS_BUILTINS = frozenset({"save_mail_draft"})
 
 
+# The builtin match trusts in-process module and class names: spoofing them
+# needs code already running in this process.
 def provenance(tool: BaseTool) -> str:
     """Where a tool came from. MCP: only the exact adapter class counts."""
     from openjarvis.tools.mcp_adapter import MCPToolAdapter
