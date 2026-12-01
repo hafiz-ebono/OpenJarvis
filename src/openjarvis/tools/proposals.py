@@ -25,10 +25,7 @@ from __future__ import annotations
 
 import json
 import re
-import sqlite3
-import threading
-from datetime import datetime, timezone
-from typing import Any, Optional
+from typing import Any
 
 from openjarvis.core.types import ToolResult
 from openjarvis.tools._stubs import BaseTool, ToolSpec
@@ -36,63 +33,15 @@ from openjarvis.tools.approval_store import (
     STATUS_APPROVED,
     STATUS_DENIED,
     STATUS_EXECUTED,
-    STATUS_EXPIRED,
     STATUS_PENDING,
     TIER_HIGH,
     ApprovalStore,
     PendingAction,
 )
+from openjarvis.work.approvals import _WRITE_LOCK, expire, transition
 
 PROPOSAL_TTL_HOURS = 24
 MAX_INNER_DESCRIPTION = 300
-_WRITE_LOCK = threading.Lock()
-
-
-def _now() -> str:
-    return datetime.now(timezone.utc).isoformat()
-
-
-def _write(store: ApprovalStore, sql: str, args: tuple) -> Optional[int]:
-    """Run one UPDATE and commit; rowcount, or None if the DB is busy/locked."""
-    # ponytail: reaches into the store's connection; one conditional UPDATE is
-    # the whole race guard (SQLite serialises writers, rowcount says who won).
-    # Count via RETURNING rows, not rowcount: rowcount comes from
-    # sqlite3_changes(), which is per connection, so another thread's statement
-    # on a shared connection could clobber it. The lock keeps our rollback from
-    # undoing another thread's uncommitted claim on that same connection.
-    # Global lock; per-store lock if throughput ever matters.
-    with _WRITE_LOCK:
-        try:
-            n = len(store._conn.execute(sql + " RETURNING id", args).fetchall())
-            store._conn.commit()
-            return n
-        except sqlite3.OperationalError:
-            store._conn.rollback()
-            return None
-
-
-def _transition(
-    store: ApprovalStore, action_id: str, src: str, dst: str
-) -> Optional[bool]:
-    """Atomically move ``src`` -> ``dst`` if not past TTL. None means DB busy."""
-    now = _now()
-    n = _write(
-        store,
-        "UPDATE pending_actions SET status = ?, decision_at = ? "
-        "WHERE id = ? AND status = ? AND expires_at > ?",
-        (dst, now, action_id, src, now),
-    )
-    return None if n is None else n == 1
-
-
-def _expire(store: ApprovalStore) -> None:
-    """Mark pending AND approved rows past their TTL as expired (best effort)."""
-    _write(
-        store,
-        "UPDATE pending_actions SET status = ? "
-        "WHERE status IN (?, ?) AND expires_at <= ?",
-        (STATUS_EXPIRED, STATUS_PENDING, STATUS_APPROVED, _now()),
-    )
 
 
 class ProposeTool(BaseTool):
@@ -172,7 +121,7 @@ def wrap_write_tools(
 
 def pending_proposals(store: ApprovalStore) -> list[PendingAction]:
     """Unexpired pending proposals, straight from the store."""
-    _expire(store)
+    expire(store)
     return store.list_pending()
 
 
@@ -222,7 +171,7 @@ def approve_by_reply(text: str, store: ApprovalStore) -> list[dict]:
             continue
         (approved,) = votes
         dst = STATUS_APPROVED if approved else STATUS_DENIED
-        moved = _transition(store, action_id, STATUS_PENDING, dst)
+        moved = transition(store, action_id, STATUS_PENDING, dst)
         if moved is None:
             processed.append({"id": action_id, "ignored": "busy"})
         elif moved:
@@ -239,13 +188,13 @@ def run_approved(
     ``approved``. If the DB is busy the action is skipped (still ``approved``)
     and its tool is not run.
     """
-    _expire(store)
+    expire(store)
     results: list[ToolResult] = []
     for action in store.list_approved():
         tool = write_tools.get(action.action_type)
         if tool is None:
             continue
-        if not _transition(store, action.id, STATUS_APPROVED, STATUS_EXECUTED):
+        if not transition(store, action.id, STATUS_APPROVED, STATUS_EXECUTED):
             continue  # expired, busy, or another caller claimed it
         try:
             result = tool.execute(**action.payload)

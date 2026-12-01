@@ -23,7 +23,6 @@ can never touch them.
 from __future__ import annotations
 
 import logging
-import os
 from collections import Counter
 from pathlib import Path
 from types import SimpleNamespace
@@ -44,6 +43,7 @@ from openjarvis.tools.proposals import (
     run_approved,
     wrap_write_tools,
 )
+from openjarvis.work.approvals import work_store  # noqa: F401  (re-export)
 from openjarvis.work.free_list import TRELLO_READ_TOOLS, TRELLO_SERVER
 
 logger = logging.getLogger(__name__)
@@ -100,15 +100,6 @@ def _allowed_reads(tools: list[BaseTool]) -> list[BaseTool]:
             ", ".join(ascii(n) for n in sorted(dropped)),
         )
     return [t for t in tools if t.spec.name not in dropped]
-
-
-def work_store() -> ApprovalStore:
-    """Open the work proposals DB, created and kept owner-only (0600)."""
-    path = get_config_dir() / "work_approvals.db"
-    path.parent.mkdir(parents=True, exist_ok=True)
-    os.close(os.open(path, os.O_CREAT | os.O_RDWR, 0o600))
-    os.chmod(path, 0o600)
-    return ApprovalStore(str(path))
 
 
 def _mcp_config(config: Any) -> SimpleNamespace:

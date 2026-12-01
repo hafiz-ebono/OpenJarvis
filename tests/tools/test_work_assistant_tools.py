@@ -148,7 +148,7 @@ def test_chat_reply_approves_and_runs_through_gate(env):
 
 
 def test_default_store_is_separate_from_proactive_store(tmp_path, monkeypatch):
-    monkeypatch.setattr(wat, "get_config_dir", lambda: tmp_path)
+    monkeypatch.setattr("openjarvis.work.approvals.get_config_dir", lambda: tmp_path)
     store = wat.work_store()
     try:
         assert store._db_path == str(tmp_path / "work_approvals.db")
