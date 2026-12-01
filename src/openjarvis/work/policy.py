@@ -1,0 +1,286 @@
+"""All work-mode decisions. Imported from low-level modules: keep imports light."""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+from typing import Any
+from urllib.parse import urlsplit
+from urllib.request import ProxyHandler, Request, build_opener, urlopen
+
+import click
+import tomllib
+
+from openjarvis.core.paths import get_config_dir, get_config_path
+from openjarvis.core.registry import EngineRegistry
+
+_LOOPBACK_HOSTS = {"localhost", "127.0.0.1", "::1"}
+LOCAL_STT = "faster-whisper"  # the only speech backends work mode allows
+LOCAL_TTS = "kokoro"
+
+
+class WorkModeError(click.ClickException):
+    """Work mode forbids the action, or its setting cannot be trusted."""
+
+
+def work_mode(config: Any = None) -> bool:
+    """Whether work mode is on. Only a missing default file or setting means off.
+
+    Raises :class:`WorkModeError` rather than guessing when a file named by
+    ``OPENJARVIS_CONFIG`` or an explicit path is missing, when the file cannot be
+    read or parsed or is a dangling symlink, or when the setting is mistyped.
+    """
+    env = os.environ.get("OPENJARVIS_CONFIG")
+    path = getattr(config, "_config_path", None)
+    if not isinstance(path, Path):
+        # Unresolved on purpose: resolving would hide that it is a symlink.
+        path = Path(env).expanduser() if env else get_config_path()
+    try:
+        return _read_setting(path)
+    except FileNotFoundError as exc:
+        # The path as it was given, set by ``load_config``.
+        link = getattr(config, "_config_link", None)
+        if (
+            isinstance(link, Path)
+            or path != get_config_path()
+            or path.is_symlink()
+            or (env and path.resolve() == Path(env).expanduser().resolve())
+        ):
+            name = link if isinstance(link, Path) else path.absolute()
+            raise WorkModeError(
+                f"Cannot read the work-mode setting: {name} does not exist "
+                "or is a link to a missing file"
+            ) from exc
+        return False
+
+
+def refuse_to_drop_work_mode(path: Path) -> None:
+    """Refuse to overwrite a config file if that could turn work mode off.
+
+    Judges *path*, the file about to be replaced, not ``OPENJARVIS_CONFIG``.
+    """
+    if not os.path.lexists(path):
+        return
+    try:
+        if not _read_setting(path):
+            return
+        reason = f"Work mode is on in {path}"
+    except FileNotFoundError:
+        reason = f"{path} is a link to a missing file"
+    except WorkModeError as exc:
+        reason = exc.message
+    raise WorkModeError(
+        f"{reason}. Overwriting that file could turn work mode off, so it was "
+        "left unchanged. Remove the [work] section from it first."
+    )
+
+
+def _read_setting(path: Path) -> bool:
+    """The setting in *path*; ``FileNotFoundError`` is left to the caller."""
+    try:
+        with open(path, "rb") as fh:
+            data = tomllib.load(fh)
+    except FileNotFoundError:
+        raise
+    except (OSError, ValueError) as exc:  # ValueError: bad TOML or bad UTF-8
+        raise WorkModeError(
+            f"Cannot read the work-mode setting in {path}: {exc}"
+        ) from exc
+    for key in data:
+        if key != "work" and key.strip().lower() == "work":
+            raise WorkModeError(
+                f"Invalid work-mode setting in {path}: write [work], not [{key}]"
+            )
+    section = data.get("work", {})
+    if not isinstance(section, dict) or set(section) - {"enabled"}:
+        raise WorkModeError(
+            f"Invalid work-mode setting in {path}: "
+            "[work] must be a table whose only key is enabled"
+        )
+    enabled = section.get("enabled", False)
+    if not isinstance(enabled, bool):
+        raise WorkModeError(
+            f"Invalid work-mode setting in {path}: [work] enabled must be true or false"
+        )
+    return enabled
+
+
+def require_cloud_model(model: str) -> None:
+    """In work mode the cloud engine takes Claude models only."""
+    if work_mode() and not model.startswith("claude-"):
+        raise WorkModeError(
+            "Work mode: only Claude models can be used with the cloud engine "
+            f"for now; refused '{model}'."
+        )
+
+
+def refusal_response(exc: WorkModeError) -> Any:
+    """An OpenAI-style HTTP 400 for a refused request (no stack trace logged)."""
+    from fastapi.responses import JSONResponse
+
+    error = {"message": str(exc), "type": "invalid_request_error", "code": "work_mode"}
+    return JSONResponse({"error": error}, status_code=400)
+
+
+def refuse_in_work_mode(feature: str) -> None:
+    """Refuse code that builds its own provider client, bypassing the engines."""
+    if work_mode():
+        raise WorkModeError(
+            f"Work mode: '{feature}' calls AI providers directly and is not "
+            "available yet."
+        )
+
+
+def prepare_server(config: Any) -> None:
+    """In work mode: load the work env file and insist on a server API key."""
+    if not work_mode(config):
+        return
+    from openjarvis.recipes.work_status import load_work_env  # heavy import
+
+    load_work_env()
+    if os.environ.get("OPENJARVIS_API_KEY"):
+        return
+    try:
+        # The same file ``serve`` reads the key from, not OPENJARVIS_CONFIG.
+        with open(get_config_dir() / "config.toml", "rb") as fh:
+            if tomllib.load(fh)["server"]["auth"]["api_key"]:
+                return
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    raise WorkModeError(
+        "Work mode: set OPENJARVIS_API_KEY in ~/.openjarvis/env before starting "
+        "the server."
+    )
+
+
+def require_local_ollama_host(host: str) -> None:
+    """In work mode Ollama must run on this machine."""
+    if work_mode():
+        name = urlsplit(host).hostname
+        if name not in _LOOPBACK_HOSTS:
+            raise WorkModeError(
+                f"Work mode: Ollama host '{name or host}' is not on this machine. "
+                "Use a URL such as http://127.0.0.1:11434. Nothing was sent."
+            )
+
+
+def _is_ollama_cloud_model(model: str) -> bool:
+    name = model.strip().lower().removesuffix(":latest")
+    return name.endswith(("-cloud", ":cloud"))
+
+
+def require_local_ollama_model(model: str) -> None:
+    """In work mode refuse models Ollama runs on its own cloud."""
+    if work_mode() and _is_ollama_cloud_model(model):
+        raise WorkModeError(
+            f"Work mode: '{model}' is an Ollama cloud model, so it would leave "
+            "this machine. Nothing was sent."
+        )
+
+
+def local_ollama_models(models: list[str]) -> list[str]:
+    """The models work mode lets Ollama offer."""
+    if not work_mode():
+        return models
+    return [m for m in models if not _is_ollama_cloud_model(m)]
+
+
+def local_httpx_options() -> dict[str, Any]:
+    """``httpx`` options for clients of local model services.
+
+    Work mode ignores proxy variables: a proxy would carry loopback traffic away.
+    """
+    return {"trust_env": False} if work_mode() else {}
+
+
+def local_requests_options() -> dict[str, Any]:
+    """The same for ``requests``, which has no per-call ``trust_env``."""
+    if not work_mode():
+        return {}
+    # No redirects: ``requests`` reads the proxy variables again to follow one.
+    return {
+        "proxies": {"http": None, "https": None, "all": None},
+        "allow_redirects": False,
+    }
+
+
+def local_urlopen(request: str | Request, timeout: float) -> Any:
+    """The same for ``urllib``."""
+    if not work_mode():
+        return urlopen(request, timeout=timeout)
+    return build_opener(ProxyHandler({})).open(request, timeout=timeout)
+
+
+def listed_claude_model(config: Any) -> str:
+    """Work mode: the configured Claude model, which model lists must offer."""
+    if config is None or not work_mode(config):
+        return ""
+    model = config.server.model or config.intelligence.default_model
+    return model if model.startswith("claude-") else ""
+
+
+def speech_allowed(backend: Any, local: str, config: Any = None) -> bool:
+    """Whether work mode lets speech reach *backend*: only the *local* one."""
+    return not work_mode(config) or getattr(backend, "backend_id", None) == local
+
+
+def engine_allowed(key: str, engine: Any) -> bool:
+    """Whether work mode lets content reach *engine*: Claude or this machine."""
+    if key == "cloud":
+        return True
+    if key == "exo":  # loopback API, but inference is spread to peer machines
+        return False
+    if getattr(engine, "is_cloud", True):
+        return False
+    host = getattr(engine, "_host", None)
+    return host is None or urlsplit(host).hostname in _LOOPBACK_HOSTS
+
+
+def probe_keys(config: Any, keys: list[str]) -> list[str]:
+    """Engine keys discovery may construct: no other cloud engine in work mode."""
+    if not work_mode(config):
+        return keys
+    return [
+        key
+        for key in keys
+        if key == "cloud" or not getattr(EngineRegistry.get(key), "is_cloud", False)
+    ]
+
+
+def pinned_engine(
+    config: Any, engine_key: str | None, model: str | None
+) -> tuple[str, Any]:
+    """Return exactly the selected engine or raise; never a substitute."""
+    from openjarvis.engine._discovery import _make_engine  # it imports this module
+
+    key = engine_key or config.engine.default
+    if key == "cloud":
+        model = model or config.intelligence.default_model
+        if model:  # a non-Claude model is not a key problem
+            require_cloud_model(model)
+        problem = (
+            f"Work mode: Claude is unavailable (model '{model}'). Check "
+            "ANTHROPIC_API_KEY in ~/.openjarvis/env and install the anthropic "
+            "package (uv sync --extra inference-cloud). "
+            "Nothing was sent to another provider."
+        )
+    else:
+        problem = (
+            f"Work mode: engine '{key}' is unavailable or not local. "
+            "Nothing was sent to another provider."
+        )
+    try:
+        if EngineRegistry.contains(key):
+            engine = _make_engine(key, config)
+            # Allowed first: a refused engine is not even contacted.
+            if (
+                engine_allowed(key, engine)
+                and engine.health()
+                and (model is None or engine.can_serve(model))
+            ):
+                return key, engine
+    except WorkModeError:
+        raise  # already says what is wrong
+    except Exception as exc:
+        raise WorkModeError(problem) from exc
+    raise WorkModeError(problem)

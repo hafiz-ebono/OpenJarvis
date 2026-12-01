@@ -1,0 +1,148 @@
+# Work-mode hooks
+
+Work mode lives in `src/openjarvis/work/` (our code). It works only because
+upstream files call into it. Every edit to an upstream file made for work mode
+is listed here, so that a merge from upstream does not silently drop one. See
+[work-assistant.md](work-assistant.md), section 13, for what work mode does.
+
+Paths are under `src/openjarvis/`; calls are functions of
+`openjarvis.work.policy`; tests are in `tests/work/` unless a path is given. A
+named test was seen to fail with that call removed.
+
+Also changed, but ours rather than upstream: the work-assistant config template
+and the leak-guard test. `README.md` and `CHANGELOG.md` have documentation
+edits only. The earlier work-assistant commits also edit upstream
+files (`cli/__init__.py`, `connectors/__init__.py`, `tools/git_tool.py`), none
+of them work-mode hooks.
+
+## Engine choice, model pinning
+
+| File | Function | What it calls | Covering test |
+|---|---|---|---|
+| `core/config.py` | `load_config` | records the unresolved config path (`_config_link`) that `work_mode` reads | `test_policy.py::test_dangling_symlink_stops`, `test_policy.py::test_missing_named_file_stops[explicit-default]` |
+| `engine/_discovery.py` | `discover_engines` | `probe_keys` | `test_engine_pinning.py::test_discovery_keeps_claude_and_local_only` |
+| `engine/_discovery.py` | `discover_engines` | `work_mode`, `engine_allowed` | `test_engine_pinning.py::test_discovery_keeps_claude_and_local_only`, `test_local_only.py::test_exo_is_refused` |
+| `work/policy.py` | `pinned_engine` | `require_cloud_model` (a non-Claude model on `cloud` gets the refusal, not the key message) | `test_engine_pinning.py::test_refused_cloud_model_is_not_blamed_on_the_key` |
+| `engine/_discovery.py` | `get_engine` | `work_mode`, `pinned_engine` | `test_engine_pinning.py::test_no_substitute_when_claude_is_down`, `test_engine_pinning.py::test_remote_engine_refused_even_when_named` |
+| `engine/cloud.py` | `CloudEngine.generate`, `.stream`, `.stream_full` | `require_cloud_model` | `test_cloud_claude_only.py::test_all_request_paths_refuse_non_claude` |
+| `engine/cloud.py` | `CloudEngine.list_models` | `work_mode` | `test_cloud_claude_only.py::test_lists_only_claude_including_current_model` |
+| `engine/cloud.py` | `_ANTHROPIC_MODELS` | adds `claude-sonnet-5-5` (bug fix, no call) | `test_cloud_claude_only.py::test_lists_only_claude_including_current_model` |
+| `server/agent_manager_routes.py` | `_make_lightweight_system` | re-raises `WorkModeError` (no Ollama fallback) | `test_server_paths.py::test_agent_tick_does_not_fall_back` |
+
+## Overwriting a config
+
+| File | Function | What it calls | Covering test |
+|---|---|---|---|
+| `cli/init_cmd.py` | `init` (`--force`, with or without `--preset`) | `refuse_to_drop_work_mode` | `test_overwrite.py::test_work_config_is_not_overwritten[init]`, `[preset]` |
+| `cli/_bootstrap.py` | `write_initial_config` (installer) | `refuse_to_drop_work_mode` | `test_overwrite.py::test_work_config_is_not_overwritten[bootstrap]` |
+| `cli/quickstart_cmd.py` | `quickstart --force` | `refuse_to_drop_work_mode` | `test_overwrite.py::test_work_config_is_not_overwritten[quickstart]` |
+
+## Server and CLI
+
+| File | Function | What it calls | Covering test |
+|---|---|---|---|
+| `cli/serve.py` | `serve` | `prepare_server` | `test_server_paths.py::test_serve_needs_an_api_key` |
+| `cli/serve.py` | `_resolve_server_model` | `work_mode` | `test_server_paths.py::test_server_model_is_never_replaced` |
+| `cli/serve.py` | `serve`, agent setup | re-raises `WorkModeError` | `test_server_paths.py::test_refused_agent_is_not_replaced_by_the_bare_engine` |
+| `cli/chat_cmd.py` | `chat`, agent setup | re-raises `WorkModeError` | `test_server_paths.py::test_refused_agent_is_not_replaced_by_the_bare_engine` |
+| `server/routes.py` | `_uses_direct_cloud_router` | `work_mode` | `test_server_paths.py::test_no_direct_cloud_route`, `test_server_paths.py::test_streaming_claude_is_not_sent_to_ollama` |
+| `server/routes.py` | `_handle_stream` | `work_mode` (no Ollama fallback) | `test_server_paths.py::test_streaming_claude_is_not_sent_to_ollama` |
+| `server/routes.py` | `chat_completions` | `refusal_response` (a refusal is HTTP 400 with an OpenAI-style error body, no stack trace) | `test_server_paths.py::test_refused_model_is_a_clean_400`, `test_server_paths.py::test_refused_model_in_the_agent_path_is_a_clean_400` |
+| `cli/_version_check.py` | `check_for_updates` | `work_mode` (no PyPI poll in work mode; fails closed if the setting is unreadable) | `tests/cli/test_version_check.py::test_no_pypi_poll_in_work_mode` |
+| `tests/cli/test_version_check.py` | autouse `_clean_env` fixture (test edit, no call) | writes an empty config file: a missing `OPENJARVIS_CONFIG` file is an error under the fail-closed rule, which would skip the poll in every test | `tests/cli/test_version_check.py::TestCheckForUpdates` |
+| `server/routes.py` | `list_models` | `listed_claude_model` | `test_model_list.py::test_claude_only_server_lists_claude`, `test_model_list.py::test_claude_is_listed_before_local_models` |
+
+## Refused features, speech, analytics
+
+| File | Function | What it calls | Covering test |
+|---|---|---|---|
+| `agents/hybrid/_base.py` | `LocalCloudAgent.__init__` | `refuse_in_work_mode` | `test_server_paths.py::test_agents_with_own_provider_clients_are_refused` |
+| `agents/openhands.py` | `OpenHandsAgent.__init__` | `refuse_in_work_mode` | `test_server_paths.py::test_agents_with_own_provider_clients_are_refused` |
+| `agents/opencode.py` | `OpenCodeAgent.__init__` | `refuse_in_work_mode` | `test_server_paths.py::test_agents_with_own_provider_clients_are_refused` |
+| `tools/image_tool.py` | `ImageGenerateTool.execute` | `refuse_in_work_mode` | `test_server_paths.py::test_tools_with_own_provider_clients_are_refused` |
+| `tools/audio_tool.py` | `AudioTranscribeTool`, OpenAI provider | `refuse_in_work_mode` | `test_server_paths.py::test_tools_with_own_provider_clients_are_refused` |
+| `speech/_discovery.py` | `get_speech_backend` | `work_mode`, `LOCAL_STT` | `test_local_only.py::test_speech_to_text_stays_local` |
+| `speech/_tts_discovery.py` | `get_tts_backend` | `work_mode`, `LOCAL_TTS` | `test_local_only.py::test_text_to_speech_stays_local`, `test_local_only.py::test_route_never_builds_configured_remote_voice` |
+| `tools/text_to_speech.py` | `TextToSpeechTool.execute` | `work_mode`, `LOCAL_TTS` | `test_local_only.py::test_tts_tool_uses_kokoro_and_drops_foreign_voice` |
+| `server/api_routes.py` | `transcribe_speech`, `speech_health` (via new `_check_speech`) | `speech_allowed` | `test_local_only.py::test_route_refuses_remote_transcription` |
+| `server/api_routes.py` | `_resolve_tts_backend`, cached backend | `speech_allowed` | `test_local_only.py::test_route_refuses_cached_remote_voice` |
+| `server/api_routes.py` | `_resolve_tts_backend`, newly resolved backend | `speech_allowed` | `test_local_only.py::test_route_reads_work_mode_from_server_config` |
+| `analytics/identity.py` | `is_analytics_enabled` | `work_mode`, judged by the config in use when the caller passes it | `test_local_only.py::test_analytics_off`, `test_local_only.py::test_analytics_follows_the_config_in_use` |
+| `analytics/client.py` | `AnalyticsClient.__init__` | passes `app_config` to `is_analytics_enabled` | `test_local_only.py::test_analytics_follows_the_config_in_use` |
+| `server/analytics_routes.py` | `get_identity` | passes the config to `is_analytics_enabled` | `test_local_only.py::test_analytics_follows_the_config_in_use` |
+| `server/analytics_routes.py` | `configure_analytics` | passes the config to `is_analytics_enabled` and `AnalyticsClient` | `test_local_only.py::test_analytics_follows_the_config_in_use` |
+
+## Local means this machine
+
+| File | Function | What it calls | Covering test |
+|---|---|---|---|
+| `engine/ollama.py` | `OllamaEngine.__init__` | `require_local_ollama_host` | `test_local_only.py::test_remote_ollama_cannot_be_built` |
+| `engine/ollama.py` | `generate`, `stream`, `stream_full` | `require_local_ollama_model` | `test_local_only.py::test_ollama_cloud_model_is_refused` |
+| `engine/ollama.py` | `list_models` | `local_ollama_models` | `test_local_only.py::test_ollama_cloud_models_are_not_listed` |
+| `server/cloud_router.py` | `_ollama_host` | `require_local_ollama_host` | `test_local_only.py::test_direct_ollama_stream_stays_local` |
+| `server/cloud_router.py` | `stream_local` | `require_local_ollama_model` | `test_local_only.py::test_direct_ollama_stream_stays_local` |
+| `server/cloud_router.py` | `list_local_models` | `local_ollama_models`; the host check moved inside its `try` | `test_local_only.py::test_direct_ollama_list_hides_cloud_models` |
+| `connectors/embeddings.py` | `OllamaEmbedder.__init__` | `require_local_ollama_host`, `require_local_ollama_model` | `test_local_only.py::test_remote_embedder_is_refused` |
+| `tools/storage/embeddings.py` | `OllamaEmbedder.__init__` | `require_local_ollama_host`, `require_local_ollama_model` | `test_local_only.py::test_remote_embedder_is_refused` |
+
+## No proxy for local model services
+
+| File | Function | What it calls | Covering test |
+|---|---|---|---|
+| `engine/ollama.py` | `OllamaEngine.__init__` | `local_httpx_options` | `test_no_proxy.py::test_engine_ignores_proxy` |
+| `engine/_openai_compat.py` | `_OpenAICompatibleEngine.__init__` | `local_httpx_options` | `test_no_proxy.py::test_engine_ignores_proxy` |
+| `engine/_http_async.py` | `AsyncHTTPEngineMixin` async client | `local_httpx_options` | `test_no_proxy.py::test_engine_ignores_proxy` |
+| `engine/nim.py` | `NIMEngine.__init__`, `stream`, `stream_full` | `local_httpx_options` | `test_no_proxy.py::test_engine_ignores_proxy` |
+| `server/cloud_router.py` | `stream_local`, `list_local_models` | `local_httpx_options` | `test_no_proxy.py::test_direct_ollama_calls_ignore_proxy` |
+| `server/routes.py` | `pull_model`, `delete_model` | `local_httpx_options` | `test_no_proxy.py::test_model_management_ignores_proxy` |
+| `connectors/embeddings.py` | `OllamaEmbedder.is_available`, `.embed` | `local_requests_options` | `test_no_proxy.py::test_embedders_ignore_proxy` |
+| `tools/storage/embeddings.py` | `OllamaEmbedder`, embed request | `local_httpx_options` | `test_no_proxy.py::test_embedders_ignore_proxy` |
+| `cli/model.py` | `ollama_pull` | `local_httpx_options` | `test_no_proxy.py::test_other_local_model_clients_ignore_proxy` |
+| `cli/mine_cmd.py` | `_stats_from_metrics_url`, `_get_json`, `_post_json` | `local_urlopen` | `test_no_proxy.py::test_other_local_model_clients_ignore_proxy` |
+| `learning/spec_search/student_runner.py` | `VLLMStudentRunner.__init__` | `local_httpx_options` | `test_no_proxy.py::test_other_local_model_clients_ignore_proxy` |
+| `cli/config_cmd.py` | `_probe_engine_host` | `local_httpx_options` | `test_no_proxy.py::test_config_host_probe_ignores_proxy` |
+| `cli/init_cmd.py` | `init`, `--host` probe | `local_httpx_options` | `test_no_proxy.py::test_init_host_probe_ignores_proxy` |
+
+## Other fixes (no call into the harness)
+
+| File | Function | What it calls | Covering test |
+|---|---|---|---|
+| `security/capabilities.py` | `DEFAULT_TOOL_CAPABILITIES` | adds `save_mail_draft` | `tests/security/test_capabilities.py::TestCapabilityPolicy::test_every_registered_builtin_has_an_explicit_inventory_entry` |
+
+## Updating from upstream
+
+1. Fetch upstream and merge it into a new branch of the fork, in its own
+   worktree:
+
+   ```bash
+   git fetch upstream && git fetch origin
+   git worktree add ../OpenJarvis-core-update -b chore/core-update origin/main
+   cd ../OpenJarvis-core-update
+   git merge upstream/main
+   ```
+
+2. Resolve conflicts keeping every call in the table above.
+3. Run the tests, including the hook tests, with a throwaway `HOME`, no API keys
+   and outbound network blocked (macOS). A test run with your real environment
+   can send private data to a provider.
+
+   ```bash
+   S=$(mktemp -d)
+   printf '%s' '(version 1)(allow default)(deny network-outbound)(allow network-outbound (remote ip "localhost:*"))(allow network-outbound (remote unix-socket))' > "$S/nonet.sb"
+   env -i HOME="$S" PATH="$PATH" TMPDIR="${TMPDIR:-$S}" LANG=en_US.UTF-8 PYTHONPATH="$PWD/src" \
+     NIM_HOST=http://127.0.0.1:9 GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.invalid \
+     GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.invalid \
+     sandbox-exec -f "$S/nonet.sb" ~/.openjarvis/.venv-wa/bin/python -m pytest \
+     tests/connectors tests/tools tests/recipes tests/scripts tests/core tests/mcp \
+     tests/security tests/engine tests/agents tests/cli tests/server tests/speech \
+     tests/analytics tests/work tests/test_no_work_content_committed.py \
+     --continue-on-collection-errors -q -p no:cacheprovider
+   ```
+
+4. Look for new upstream code that the hooks cannot know about: new engines,
+   new code that overwrites `config.toml`, and new places that build a provider
+   or HTTP client
+   (`git diff HEAD^1 -- src | grep -nE "OpenAI\(|Anthropic\(|genai\.Client|httpx\.|requests\.|urlopen"`).
+5. If upstream changed Rust code, rebuild the native extension (see
+   [work-assistant.md](work-assistant.md), section 8).
+6. Push the branch to the fork and open a pull request into the fork's `main`.

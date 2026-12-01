@@ -28,6 +28,7 @@ from openjarvis.core.config import (
     recommend_engine,
     recommend_model,
 )
+from openjarvis.work.policy import local_httpx_options, refuse_to_drop_work_mode
 
 # Engines supported by ``jarvis init --engine``.
 _SUPPORTED_ENGINES = [
@@ -338,6 +339,7 @@ def init(
         else:
             console.print("Use [bold]--force[/bold] to overwrite.")
         raise SystemExit(1)
+    refuse_to_drop_work_mode(DEFAULT_CONFIG_PATH)
 
     # Handle --preset: copy a starter config and return early
     if preset:
@@ -440,7 +442,9 @@ def init(
     if host:
         console.print("\n[bold]Checking remote host...[/bold]")
         try:
-            resp = httpx.get(host.rstrip("/") + "/", timeout=2.0)
+            resp = httpx.get(
+                host.rstrip("/") + "/", timeout=2.0, **local_httpx_options()
+            )
             if resp.status_code < 500:
                 console.print(f"  [green]Reachable[/green] ({host})")
             else:

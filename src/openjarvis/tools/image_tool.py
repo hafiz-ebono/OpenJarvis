@@ -8,6 +8,7 @@ from typing import Any
 from openjarvis.core.registry import ToolRegistry
 from openjarvis.core.types import ToolResult
 from openjarvis.tools._stubs import BaseTool, ToolSpec
+from openjarvis.work.policy import refuse_in_work_mode
 
 _VALID_SIZES = {"256x256", "512x512", "1024x1024"}
 
@@ -56,6 +57,7 @@ class ImageGenerateTool(BaseTool):
         )
 
     def execute(self, **params: Any) -> ToolResult:
+        refuse_in_work_mode("image_generate")
         prompt = params.get("prompt", "")
         if not prompt:
             return ToolResult(

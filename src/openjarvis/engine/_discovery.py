@@ -124,6 +124,8 @@ def discover_engines(config: JarvisConfig) -> List[Tuple[str, InferenceEngine]]:
 
     Results are sorted with the config default engine first.
     """
+    from openjarvis.work.policy import engine_allowed, probe_keys, work_mode
+
     _maybe_register_mining_sidecar_engine()
 
     # Probe engines concurrently: each health() does a blocking network
@@ -132,7 +134,7 @@ def discover_engines(config: JarvisConfig) -> List[Tuple[str, InferenceEngine]]:
     # threads collapses that to roughly the slowest single probe. The
     # healthy.sort() below normalizes order, so completion order is
     # irrelevant and the result is identical to the serial version (#263).
-    keys = list(EngineRegistry.keys())
+    keys = probe_keys(config, list(EngineRegistry.keys()))
 
     def _probe(key: str) -> Tuple[str, InferenceEngine] | None:
         try:
@@ -149,6 +151,9 @@ def discover_engines(config: JarvisConfig) -> List[Tuple[str, InferenceEngine]]:
             for result in pool.map(_probe, keys):
                 if result is not None:
                     healthy.append(result)
+
+    if work_mode(config):
+        healthy = [item for item in healthy if engine_allowed(*item)]
 
     default_key = config.engine.default
 
@@ -193,7 +198,12 @@ def get_engine(
     model-agnostic (unchanged behaviour).
 
     Returns ``(key, engine_instance)`` or ``None`` if no engine is available.
+    In work mode nothing is substituted and ``WorkModeError`` is raised instead.
     """
+    from openjarvis.work.policy import pinned_engine, work_mode
+
+    if work_mode(config):
+        return pinned_engine(config, engine_key, model)
 
     def _usable(engine: InferenceEngine) -> bool:
         return engine.health() and (model is None or engine.can_serve(model))

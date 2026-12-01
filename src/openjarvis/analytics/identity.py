@@ -11,8 +11,10 @@ from __future__ import annotations
 
 import uuid
 from pathlib import Path
+from typing import Any
 
 from openjarvis.core.config import AnalyticsConfig
+from openjarvis.work.policy import work_mode
 
 
 def get_or_create_anon_id(path: Path | str) -> str:
@@ -44,6 +46,9 @@ def reset_anon_id(path: Path | str) -> str:
     return get_or_create_anon_id(p)
 
 
-def is_analytics_enabled(cfg: AnalyticsConfig) -> bool:
-    """Return True if analytics is enabled in config."""
-    return cfg.enabled
+def is_analytics_enabled(cfg: AnalyticsConfig, app_config: Any = None) -> bool:
+    """Return True if analytics is enabled in config. Never in work mode.
+
+    *app_config* is the loaded config in use, whose file then decides work mode.
+    """
+    return cfg.enabled and not work_mode(app_config)

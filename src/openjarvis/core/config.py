@@ -2097,6 +2097,9 @@ def load_config(path: Optional[Path] = None) -> JarvisConfig:
         config_path = Path(os.environ["OPENJARVIS_CONFIG"]).expanduser().resolve()
     else:
         config_path = get_config_path()
+    # Work mode hook: resolve() above hides whether the given path is a symlink.
+    if raw := path or os.environ.get("OPENJARVIS_CONFIG"):
+        cfg.__dict__["_config_link"] = Path(raw).expanduser().absolute()
     cfg._config_path = config_path
     cfg._config_dir = config_path.parent
     if config_path.exists():

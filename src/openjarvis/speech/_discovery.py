@@ -5,6 +5,8 @@ from __future__ import annotations
 import os
 from typing import TYPE_CHECKING, Optional
 
+from openjarvis.work.policy import LOCAL_STT, work_mode
+
 if TYPE_CHECKING:
     from openjarvis.core.config import JarvisConfig
     from openjarvis.speech._stubs import SpeechBackend
@@ -61,7 +63,7 @@ def get_speech_backend(config: "JarvisConfig") -> Optional["SpeechBackend"]:
     # Trigger registration of built-in backends
     import openjarvis.speech  # noqa: F401
 
-    backend_key = config.speech.backend
+    backend_key = LOCAL_STT if work_mode(config) else config.speech.backend
 
     if backend_key != "auto":
         backend = _create_backend(backend_key, config)

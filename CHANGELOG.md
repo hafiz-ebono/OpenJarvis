@@ -10,6 +10,25 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+**Work mode** — with `[work] enabled = true`, model requests are limited to
+Claude or a model on this machine: nothing is substituted for an unavailable
+engine, non-Claude cloud models and remote "local" engines are refused,
+`jarvis serve` requires an API key, speech stays local and analytics are off.
+A missing config file named explicitly is an error, and `init`, `quickstart` and
+the installer refuse to overwrite a config that has work mode on.
+This covers model requests only, with exceptions listed under "Limitations" in
+`docs/work-assistant.md` section 13; actions such as web search are not gated.
+Upstream hooks are listed in `docs/work-hooks.md`.
+
+**Work assistant** — `jarvis work` chat and `jarvis work status` daily summary
+over mail, Trello (read-only MCP), Drive, git and Claude sessions, with
+approval-gated writes (typed `yes <id>`), Claude session and claude.ai export
+connectors, and a leak-guard test. See `docs/work-assistant.md`.
+The leak guard compares against the newest of `upstream/main` and `origin/main`.
+
+**`claude-sonnet-5-5`** is in the cloud engine's model list, and
+`save_mail_draft` is in the capability inventory.
+
 **Apple Foundation Models (AFM 3)** — a new in-process `afm` engine drives
 Apple's `apple-fm-sdk` directly, with no HTTP hop and no second process whose
 CPU draw would land inside the same energy measurement window. Install with

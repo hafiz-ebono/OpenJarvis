@@ -86,6 +86,7 @@ target/
 docs/plans/
 docs/superpowers/
 .superpowers/
+.planning/
 
 # Claude Code project instructions (per-developer)
 CLAUDE.md

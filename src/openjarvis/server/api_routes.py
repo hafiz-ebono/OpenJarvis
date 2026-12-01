@@ -19,6 +19,8 @@ from fastapi import (
 )
 from pydantic import BaseModel
 
+from openjarvis.work.policy import LOCAL_STT, LOCAL_TTS, speech_allowed
+
 logger = logging.getLogger(__name__)
 
 # ---- Request/Response models ----
@@ -998,10 +1000,23 @@ async def learning_policy(request: Request):
 speech_router = APIRouter(prefix="/v1/speech", tags=["speech"])
 
 
+def _check_speech(request: Request, backend, local: str):
+    """Return *backend*, or refuse one that work mode does not allow."""
+    config = getattr(request.app.state, "config", None)
+    if backend is not None and not speech_allowed(backend, local, config):
+        raise HTTPException(
+            status_code=403,
+            detail=f"Work mode: only the local '{local}' speech backend is "
+            "allowed. Nothing was sent.",
+        )
+    return backend
+
+
 @speech_router.post("/transcribe")
 async def transcribe_speech(request: Request):
     """Transcribe uploaded audio to text."""
     backend = getattr(request.app.state, "speech_backend", None)
+    _check_speech(request, backend, LOCAL_STT)
     if backend is None:
         raise HTTPException(status_code=501, detail="Speech backend not configured")
 
@@ -1053,6 +1068,7 @@ async def transcribe_speech(request: Request):
 async def speech_health(request: Request):
     """Check if a speech backend is available."""
     backend = getattr(request.app.state, "speech_backend", None)
+    _check_speech(request, backend, LOCAL_STT)
     if backend is None:
         return {"available": False, "reason": "No speech backend configured"}
     try:
@@ -1088,7 +1104,8 @@ async def _resolve_tts_backend(request: Request):
     """
     app = request.app
     if getattr(app.state, "tts_resolved", False):
-        return getattr(app.state, "tts_backend", None)
+        cached = getattr(app.state, "tts_backend", None)
+        return _check_speech(request, cached, LOCAL_TTS)
 
     # The first health probe can load Kokoro's model. A shared task keeps that
     # work off the event loop and coalesces concurrent probes, including when
@@ -1123,7 +1140,7 @@ async def _resolve_tts_backend(request: Request):
     if backend is not None:
         app.state.tts_backend = backend
         app.state.tts_resolved = True
-    return backend
+    return _check_speech(request, backend, LOCAL_TTS)
 
 
 def _tts_voice_and_speed(request: Request, backend) -> tuple[str, float]:

@@ -11,6 +11,7 @@ from typing import Any
 from openjarvis.core.registry import ToolRegistry, TTSRegistry
 from openjarvis.core.types import ToolResult
 from openjarvis.tools._stubs import BaseTool, ToolSpec
+from openjarvis.work.policy import LOCAL_TTS, work_mode
 
 
 @ToolRegistry.register("text_to_speech")
@@ -81,6 +82,9 @@ class TextToSpeechTool(BaseTool):
         backend_key = backend_key or "cartesia"
         _ALIASES = {"openai": "openai_tts"}
         backend_key = _ALIASES.get(backend_key, backend_key)
+        if work_mode() and backend_key != LOCAL_TTS:
+            # Voice IDs are not portable, so the other backend's one goes too.
+            backend_key, voice_id = LOCAL_TTS, ""
         output_dir = params.get("output_dir", "")
         # Read speed without a falsy default so "the caller did not set speed"
         # stays distinct from a real value. Note 0 is a legitimate value and

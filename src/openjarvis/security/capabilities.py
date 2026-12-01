@@ -294,6 +294,7 @@ DEFAULT_TOOL_CAPABILITIES: Dict[str, List[str]] = {
     "repl": [Capability.CODE_EXECUTE],
     "resume_scheduled_task": [Capability.SCHEDULE_CREATE],
     "retrieval": [Capability.MEMORY_READ],
+    "save_mail_draft": [Capability.CHANNEL_SEND],
     "scan_chunks": [Capability.MEMORY_READ],
     "schedule_task": [Capability.SCHEDULE_CREATE],
     "shell_exec": [Capability.CODE_EXECUTE],

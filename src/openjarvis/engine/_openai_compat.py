@@ -23,6 +23,7 @@ from openjarvis.engine._http_async import (
 )
 from openjarvis.engine._stubs import StreamChunk
 from openjarvis.intelligence.model_catalog import resolve_model_id_for_engine
+from openjarvis.work.policy import local_httpx_options
 
 logger = logging.getLogger(__name__)
 
@@ -71,7 +72,10 @@ class _OpenAICompatibleEngine(AsyncHTTPEngineMixin, InferenceEngine):
         # server. ``None`` in production so httpx uses its default networking.
         self._async_transport: httpx.AsyncBaseTransport | None = None
         self._client = httpx.Client(
-            base_url=self._host, timeout=timeout, headers=headers
+            base_url=self._host,
+            timeout=timeout,
+            headers=headers,
+            **local_httpx_options(),
         )
 
     # -- InferenceEngine interface ------------------------------------------

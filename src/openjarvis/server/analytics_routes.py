@@ -60,7 +60,7 @@ def get_identity(request: Request) -> AnalyticsIdentity:
     can decide what to do; never throw.
     """
     cfg = getattr(request.app.state, "config", None) or load_config()
-    enabled = is_analytics_enabled(cfg.analytics)
+    enabled = is_analytics_enabled(cfg.analytics, cfg)
     anon_id = get_or_create_anon_id(cfg.analytics.anon_id_path) if enabled else ""
     return AnalyticsIdentity(
         enabled=enabled,
@@ -92,9 +92,9 @@ def configure_analytics(app: FastAPI, cfg: JarvisConfig) -> None:
     """Apply a sharing choice immediately to this running server."""
     stop_analytics(app, wait=False)
     app.state.config = cfg
-    if not is_analytics_enabled(cfg.analytics):
+    if not is_analytics_enabled(cfg.analytics, cfg):
         return
-    client = AnalyticsClient(cfg.analytics)
+    client = AnalyticsClient(cfg.analytics, app_config=cfg)
     app.state.analytics_client = client
     bus = getattr(app.state, "bus", None)
     if bus is not None and client.enabled:

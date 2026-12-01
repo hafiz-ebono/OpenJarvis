@@ -6,6 +6,12 @@ import concurrent.futures
 from abc import ABC, abstractmethod
 from typing import Any, List, Optional
 
+from openjarvis.work.policy import (
+    local_httpx_options,
+    require_local_ollama_host,
+    require_local_ollama_model,
+)
+
 
 class Embedder(ABC):
     """Base class for text embedding models.
@@ -92,6 +98,8 @@ class OllamaEmbedder(Embedder):
 
         self._model = model
         self._base_url = base_url.rstrip("/")
+        require_local_ollama_host(self._base_url)
+        require_local_ollama_model(model)
         self._batch_size = max(1, batch_size)
         self._max_parallel = max(1, max_parallel)
         self._timeout_s = timeout_s
@@ -104,6 +112,7 @@ class OllamaEmbedder(Embedder):
             f"{self._base_url}/api/embed",
             json={"model": self._model, "input": texts},
             timeout=self._timeout_s,
+            **local_httpx_options(),
         )
         resp.raise_for_status()
         data = resp.json()

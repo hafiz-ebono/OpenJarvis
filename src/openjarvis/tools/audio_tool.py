@@ -9,6 +9,7 @@ from typing import Any
 from openjarvis.core.registry import ToolRegistry
 from openjarvis.core.types import ToolResult
 from openjarvis.tools._stubs import BaseTool, ToolSpec
+from openjarvis.work.policy import refuse_in_work_mode
 
 _SUPPORTED_FORMATS = {".mp3", ".wav", ".m4a", ".ogg", ".flac", ".webm"}
 _MAX_FILE_SIZE_BYTES = 25 * 1024 * 1024  # 25 MB
@@ -124,6 +125,7 @@ class AudioTranscribeTool(BaseTool):
             )
 
         # OpenAI Whisper provider
+        refuse_in_work_mode("audio_transcribe")
         try:
             import openai
         except ImportError:

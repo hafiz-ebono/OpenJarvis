@@ -23,6 +23,7 @@ from openjarvis.engine._base import (
     messages_to_dicts,
 )
 from openjarvis.engine._stubs import StreamChunk
+from openjarvis.work.policy import require_cloud_model, work_mode
 
 logger = logging.getLogger(__name__)
 
@@ -90,6 +91,7 @@ _ANTHROPIC_MODELS = [
     "claude-sonnet-4-6",
     "claude-haiku-4-5",
     "claude-haiku-4-5-20251001",
+    "claude-sonnet-5-5",
 ]
 _ANTHROPIC_FIXED_SAMPLING_PREFIXES = (
     "claude-opus-4-7",
@@ -1275,6 +1277,7 @@ class CloudEngine(InferenceEngine):
         max_tokens: int = 1024,
         **kwargs: Any,
     ) -> Dict[str, Any]:
+        require_cloud_model(model)
         kw = dict(
             model=model,
             temperature=temperature,
@@ -1306,6 +1309,7 @@ class CloudEngine(InferenceEngine):
         max_tokens: int = 1024,
         **kwargs: Any,
     ) -> AsyncIterator[str]:
+        require_cloud_model(model)
         kw = dict(
             model=model,
             temperature=temperature,
@@ -1984,6 +1988,7 @@ class CloudEngine(InferenceEngine):
         **kwargs: Any,
     ) -> AsyncIterator[StreamChunk]:
         """Yield StreamChunks with content, tool_calls, and finish_reason."""
+        require_cloud_model(model)
         kw = dict(
             model=model,
             temperature=temperature,
@@ -2018,6 +2023,8 @@ class CloudEngine(InferenceEngine):
             models.extend(_DEEPSEEK_MODELS)
         if self._codex_client is not None:
             models.extend(_CODEX_MODELS)
+        if work_mode():
+            return [m for m in models if m.startswith("claude-")]
         return models
 
     def _client_for_model(self, model: str) -> Any:

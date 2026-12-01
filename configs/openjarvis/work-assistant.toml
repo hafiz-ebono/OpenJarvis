@@ -1,0 +1,110 @@
+# OpenJarvis work-assistant base template. Contains NO secrets:
+# ANTHROPIC_API_KEY lives in ~/.openjarvis/env, never in this file.
+# See docs/work-assistant.md for how to merge these keys into ~/.openjarvis/config.toml.
+
+# Work mode: content may go only to Claude or a model on this machine.
+[work]
+enabled = true
+
+# Transcribe speech on this machine.
+[speech]
+backend = "faster-whisper"
+
+[engine]
+default = "cloud"
+
+[intelligence]
+default_model = "claude-sonnet-5-5"
+
+# Long-term memory service (maps to tools.storage / StorageConfig).
+[memory]
+enabled = true
+
+[security]
+profile = "personal"
+# PII scanner off: it would redact recipient addresses in everything sent to
+# the model, so propose_save_mail_draft gets "invalid address". Work content
+# (incl. email addresses) reaches Anthropic unredacted; the secret scanner and
+# the rest of the profile stay on. See docs/work-assistant.md, "Security".
+pii_scanner = false
+
+# Read-only git for the work assistant. git_commit is deliberately NOT listed.
+# Use `jarvis ask --agent <agent>` to run with tools (the default simple agent has none).
+[agent]
+tools = "git_status,git_diff,git_log,retrieval"
+
+[tools.mcp]
+enabled = true
+# Trello (read-only). Credentials are NOT here: TRELLO_API_KEY / TRELLO_TOKEN are
+# inherited from the shell environment `jarvis` is launched from (see docs).
+servers = '''[
+  {
+    "name": "trello",
+    "command": "npx",
+    "args": [
+      "-y",
+      "@delorenj/mcp-server-trello@1.8.1"
+    ],
+    "include_tools": [
+      "list_boards",
+      "list_workspaces",
+      "list_boards_in_workspace",
+      "get_lists",
+      "get_cards_by_list_id",
+      "get_card",
+      "get_my_cards",
+      "get_card_comments",
+      "get_card_history",
+      "get_recent_activity",
+      "get_checklist_items",
+      "get_checklist_by_name",
+      "find_checklist_items_by_description",
+      "get_acceptance_criteria",
+      "get_board_labels",
+      "get_board_members",
+      "get_board_custom_fields",
+      "get_active_board_info"
+    ],
+    "exclude_tools": [
+      "add_card_to_list",
+      "add_cards_to_list",
+      "add_checklist_item",
+      "add_comment",
+      "add_list_to_board",
+      "archive_card",
+      "archive_list",
+      "assign_member_to_card",
+      "attach_data_to_card",
+      "attach_file_to_card",
+      "attach_image_data_to_card",
+      "attach_image_to_card",
+      "copy_card",
+      "copy_checklist",
+      "create_board",
+      "create_checklist",
+      "create_label",
+      "delete_checklist_item",
+      "delete_comment",
+      "delete_label",
+      "download_attachment",
+      "get_health",
+      "get_health_detailed",
+      "get_health_metadata",
+      "get_health_performance",
+      "move_card",
+      "perform_system_repair",
+      "remove_member_from_card",
+      "set_active_board",
+      "set_active_workspace",
+      "update_card_custom_field",
+      "update_card_details",
+      "update_checklist_item",
+      "update_comment",
+      "update_label",
+      "update_list",
+      "update_list_position",
+      "watch_card",
+      "watch_list"
+    ]
+  }
+]'''

@@ -23,6 +23,7 @@ from openjarvis.core.registry import ModelRegistry
 from openjarvis.engine import discover_engines, discover_models
 from openjarvis.intelligence import merge_discovered_models, register_builtin_models
 from openjarvis.intelligence.model_catalog import BUILTIN_MODELS
+from openjarvis.work.policy import local_httpx_options
 
 
 @click.group()
@@ -162,6 +163,7 @@ def ollama_pull(host: str, model_name: str, console: Console) -> bool:
             f"{host}/api/pull",
             json={"name": model_name, "stream": True},
             timeout=600.0,
+            **local_httpx_options(),
         ) as resp:
             resp.raise_for_status()
             import json

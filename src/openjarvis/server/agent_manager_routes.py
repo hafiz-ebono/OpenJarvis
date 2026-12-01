@@ -22,6 +22,7 @@ from openjarvis.agents.tool_resolver import (
     ensure_registries_populated as _ensure_registries_populated,
 )
 from openjarvis.server.model_capabilities import is_embed_only_model
+from openjarvis.work.policy import WorkModeError
 
 try:
     from fastapi import APIRouter, HTTPException, Request
@@ -325,6 +326,8 @@ def _make_lightweight_system(
         except Exception:
             pass  # telemetry is optional
         return _LightweightSystem(plain_engine, model, cfg, runtime)
+    except WorkModeError:
+        raise  # never fall back to another engine
     except Exception:
         pass
     return _LightweightSystem(engine, model, config, runtime)

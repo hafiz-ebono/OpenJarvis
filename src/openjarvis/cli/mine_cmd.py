@@ -41,6 +41,7 @@ from openjarvis.mining._models import (
 )
 from openjarvis.mining._stubs import Sidecar
 from openjarvis.mining.vllm_pearl import ensure_registered as ensure_vllm_registered
+from openjarvis.work.policy import local_urlopen
 
 
 def _detect_hardware() -> HardwareInfo:
@@ -92,7 +93,7 @@ def _stats_from_metrics_url(
     provider_id: str,
 ) -> tuple[Any | None, str | None]:
     try:
-        with urllib.request.urlopen(metrics_url, timeout=2.0) as resp:
+        with local_urlopen(metrics_url, timeout=2.0) as resp:
             text = resp.read().decode()
     except Exception as exc:  # noqa: BLE001
         return None, str(exc)
@@ -100,7 +101,7 @@ def _stats_from_metrics_url(
 
 
 def _get_json(url: str, *, timeout: float) -> dict[str, Any]:
-    with urllib.request.urlopen(url, timeout=timeout) as resp:
+    with local_urlopen(url, timeout=timeout) as resp:
         return json.loads(resp.read().decode())
 
 
@@ -111,7 +112,7 @@ def _post_json(url: str, payload: dict[str, Any], *, timeout: float) -> dict[str
         headers={"content-type": "application/json"},
         method="POST",
     )
-    with urllib.request.urlopen(request, timeout=timeout) as resp:
+    with local_urlopen(request, timeout=timeout) as resp:
         return json.loads(resp.read().decode())
 
 

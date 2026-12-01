@@ -14,6 +14,8 @@ from rich.panel import Panel
 from rich.syntax import Syntax
 from rich.table import Table
 
+from openjarvis.work.policy import local_httpx_options
+
 
 @click.group()
 def config() -> None:
@@ -309,7 +311,7 @@ def show_path() -> None:
 def _probe_engine_host(url: str, console: Console) -> None:
     """Probe an engine host URL and print reachability status."""
     try:
-        resp = httpx.get(url.rstrip("/") + "/", timeout=2.0)
+        resp = httpx.get(url.rstrip("/") + "/", timeout=2.0, **local_httpx_options())
         if resp.status_code < 500:
             console.print(f"  [green]Reachable[/green] ({url})")
         else:

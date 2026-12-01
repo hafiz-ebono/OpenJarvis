@@ -14,6 +14,7 @@ from openjarvis.core.config import (
     generate_default_toml,
     recommend_engine,
 )
+from openjarvis.work.policy import refuse_to_drop_work_mode
 
 logger = logging.getLogger(__name__)
 
@@ -109,6 +110,7 @@ def quickstart(force: bool) -> None:
             f"  [dim]Config already exists at {DEFAULT_CONFIG_PATH} (skip)[/dim]"
         )
     else:
+        refuse_to_drop_work_mode(DEFAULT_CONFIG_PATH)
         toml_content = generate_default_toml(hw)
         DEFAULT_CONFIG_DIR.mkdir(parents=True, exist_ok=True)
         DEFAULT_CONFIG_PATH.write_text(toml_content, encoding="utf-8")

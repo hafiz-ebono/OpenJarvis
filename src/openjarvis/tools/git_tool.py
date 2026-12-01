@@ -17,6 +17,9 @@ logger = logging.getLogger(__name__)
 # Maximum output size (50 KB)
 _MAX_OUTPUT_BYTES = 50 * 1024
 
+# Maximum commits git_log will return
+_MAX_LOG_COUNT = 50
+
 
 def _truncate(text: str) -> str:
     """Truncate output to _MAX_OUTPUT_BYTES."""
@@ -374,8 +377,17 @@ class GitLogTool(BaseTool):
 
     def execute(self, **params: Any) -> ToolResult:
         repo_path = params.get("repo_path", ".")
-        count = params.get("count", 10)
         oneline = params.get("oneline", True)
+        # Read-only guarantee: count is interpolated into argv ("-N"), so it
+        # must be a plain int (no "-output=..." injection) and is capped.
+        try:
+            count = max(1, min(int(params.get("count", 10)), _MAX_LOG_COUNT))
+        except (TypeError, ValueError):
+            return ToolResult(
+                tool_name="git_log",
+                content="count must be an integer.",
+                success=False,
+            )
 
         try:
             _rust = get_rust_module()
