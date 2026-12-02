@@ -51,16 +51,28 @@ fi
 
 # 4. Web build
 web() {
-  local node_v npm_bin npm_v range
+  local node_v npm_bin npm_v range rc
+  if ! command -v node >/dev/null 2>&1; then
+    say fix "Install Node 22.22 or newer (for example: brew install node)"
+    todo "Node"; return
+  fi
   node_v="$(node --version)"
-  if ! range="$(node "$HERE/engines.js" node "$node_v")"; then
+  rc=0; range="$(node "$HERE/engines.js" node "$node_v")" || rc=$?
+  if [ "$rc" = 2 ]; then say fix "cannot read the node range in frontend/package.json"; todo "Node check"; return; fi
+  if [ "$rc" != 0 ]; then
     say fix "Install Node 22.22 or newer (for example: brew install node)"
     todo "Node"; return
   fi
   say ok "node $node_v ($range)"
   npm_bin=npm
+  if ! command -v npm >/dev/null 2>&1; then
+    say fix "npm is missing. It comes with Node (for example: brew install node)"
+    todo "npm"; return
+  fi
   npm_v="$(npm --version)"
-  if ! range="$(node "$HERE/engines.js" npm "$npm_v")"; then
+  rc=0; range="$(node "$HERE/engines.js" npm "$npm_v")" || rc=$?
+  if [ "$rc" = 2 ]; then say fix "cannot read the npm range in frontend/package.json"; todo "npm check"; return; fi
+  if [ "$rc" != 0 ]; then
     local prefix="$REPO/.work-tools/npm"
     if [ "$LOCAL_NPM" = 0 ] && [ "$CHECK" = 0 ] && [ -t 0 ]; then
       read -r -p "npm $npm_v is outside $range. Install a local copy? [y/N] " ans || ans=n

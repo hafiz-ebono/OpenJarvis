@@ -5,7 +5,7 @@ const path = require("node:path");
 
 const [name, version] = process.argv.slice(2);
 const pkg = path.join(__dirname, "..", "..", "frontend", "package.json");
-const range = JSON.parse(fs.readFileSync(process.env.OJW_PKG || pkg, "utf8")).engines?.[name];
+const range = JSON.parse(fs.readFileSync(pkg, "utf8")).engines?.[name];
 if (!range || !version) {
   console.error("usage: engines.js node|npm <version>");
   process.exit(2);
@@ -18,7 +18,10 @@ const cmp = (a, b) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2];
 const v = parse(version.replace(/^v/, ""));
 const ok = range.split(/\s+/).every((c) => {
   const m = /^(>=|<)(\d+(?:\.\d+){0,2})$/.exec(c);
-  if (!m) throw new Error(`unsupported range clause: ${c}`);
+  if (!m) {
+    console.error(`unsupported range clause: ${c}`);
+    process.exit(2);
+  }
   const d = cmp(v, parse(m[2]));
   return m[1] === ">=" ? d >= 0 : d < 0;
 });

@@ -141,7 +141,9 @@ def test_rust_built_with_maturin_in_repo_venv(env):
 
 
 def test_check_installs_nothing(env):
+    (env / "repo/.venv").mkdir()
     r, log = run(env, "--check")
+    assert r.returncode == 0, r.stdout
     assert "uv sync" not in log and "uvx" not in log and " ci" not in log
 
 
@@ -152,3 +154,45 @@ def test_npmrc_untouched(env):
     (env / "npm_v").write_text("11.12.1")
     run(env, "--local-npm")
     assert rc.read_bytes() == before
+
+
+def test_uv_missing_prints_curl_line(env):
+    (env / "bin/uv").unlink()
+    r, _ = run(env)
+    assert r.returncode == 1
+    assert "curl -LsSf https://astral.sh/uv/install.sh | sh" in r.stdout
+
+
+def test_cargo_missing_continues_and_reports(env):
+    (env / "bin/cargo").unlink()
+    r, log = run(env)
+    assert r.returncode == 1
+    assert "[fix] install Rust: https://rustup.rs" in r.stdout
+    assert "uvx" not in log and "localnpm" not in log and "run build" in log
+    assert "Not finished: Rust extension" in r.stdout
+
+
+def test_skip_web_makes_no_npm_calls(env):
+    r, log = run(env, "--skip-web")
+    assert r.returncode == 0, r.stdout
+    assert "npm cwd=" not in log
+
+
+def test_missing_npm_is_reported_not_aborted(env):
+    (env / "bin/npm").unlink()
+    r, _ = run(env)
+    assert r.returncode == 1
+    assert "Not finished: npm" in r.stdout
+
+
+def test_engines_js_bad_range_exits_2(tmp_path):
+    (tmp_path / "frontend").mkdir()
+    (tmp_path / "scripts/work_assistant").mkdir(parents=True)
+    (tmp_path / "frontend/package.json").write_text('{"engines":{"npm":"^11"}}')
+    shutil.copy(SCRIPTS / "engines.js", tmp_path / "scripts/work_assistant/engines.js")
+    r = subprocess.run(
+        [NODE, str(tmp_path / "scripts/work_assistant/engines.js"), "npm", "11.19.0"],
+        capture_output=True,
+        text=True,
+    )
+    assert r.returncode == 2 and "unsupported range" in r.stderr
