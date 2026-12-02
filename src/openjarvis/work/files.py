@@ -240,16 +240,7 @@ def upsert_mcp_server(doc: tomlkit.TOMLDocument, entry: dict) -> bool:
     mcp = doc["tools"]["mcp"]
     if not isinstance(mcp, MutableMapping):
         raise click.ClickException("[tools.mcp] in the config is not a table.")
-    raw = str(_plain(mcp.get("servers", "")) or "[]")
-    try:
-        servers = json.loads(raw)
-        if not isinstance(servers, list):
-            raise ValueError
-    except ValueError as exc:
-        raise click.ClickException(
-            "[tools.mcp] servers is not an inline JSON list, so it was left "
-            "unchanged. Add the server by hand."
-        ) from exc
+    servers = _mcp_servers(mcp)
     new, placed = [], False
     for server in servers:
         if isinstance(server, dict) and server.get("name") == entry["name"]:
@@ -268,3 +259,31 @@ def upsert_mcp_server(doc: tomlkit.TOMLDocument, entry: dict) -> bool:
         mcp["servers"] = tomlkit.string(json.dumps(new, indent=2), multiline=True)
         changed = True
     return changed
+
+
+def _mcp_servers(mcp: MutableMapping) -> list:
+    raw = str(_plain(mcp.get("servers", "")) or "[]")
+    try:
+        servers = json.loads(raw)
+        if not isinstance(servers, list):
+            raise ValueError
+    except ValueError as exc:
+        raise click.ClickException(
+            "[tools.mcp] servers is not an inline JSON list, so it was left "
+            "unchanged. Change the server list by hand."
+        ) from exc
+    return servers
+
+
+def remove_mcp_server(doc: tomlkit.TOMLDocument, name: str) -> bool:
+    """Drop every ``[tools.mcp]`` server named *name*; True if one was there."""
+    tools = doc.get("tools")
+    mcp = tools.get("mcp") if isinstance(tools, MutableMapping) else None
+    if not isinstance(mcp, MutableMapping) or "servers" not in mcp:
+        return False
+    servers = _mcp_servers(mcp)
+    kept = [s for s in servers if not (isinstance(s, dict) and s.get("name") == name)]
+    if kept == servers:
+        return False
+    mcp["servers"] = tomlkit.string(json.dumps(kept, indent=2), multiline=True)
+    return True

@@ -23,11 +23,13 @@ from openjarvis.work.files import (
     env_path,
     plan_config,
     read_env,
+    remove_mcp_server,
     secure_existing,
     upsert_mcp_server,
     write_config,
     write_env,
 )
+from openjarvis.work.free_list import TRELLO_SERVER
 
 UNREDACTED = "Mail on: work content including addresses goes to Anthropic unredacted"
 NEXT = "Next: uv run jarvis work doctor, then uv run jarvis work start"
@@ -77,6 +79,10 @@ def run_setup(
         saved = read_env(env_file)
     except FileNotFoundError:
         saved = {}
+    except (OSError, UnicodeDecodeError) as exc:
+        raise click.ClickException(
+            f"Cannot read {env_file}; fix its permissions and run setup again."
+        ) from exc
     prev = src.read_sources()
     env: dict[str, str] = {}
 
@@ -107,15 +113,18 @@ def run_setup(
         return prev.get(name) == "read"
 
     mail = use("mail", on("mail"))
-    choices["mail"] = "read" if mail else "off"
     if mail:
         address = _visible("Mail address", existing=on("mail"))
         if address:
             host = _visible("IMAP host", default=src.DEFAULT_HOST)
             password = _secret("App password", False)
             tests.append(lambda: ("mail", *testers.imap(address, password, host)))
-        else:
+        elif on("mail"):
             tests.append(lambda: _result(src.status("mail", choices)))
+        else:
+            click.echo("No mail address given, so mail stays off.")
+            mail = False
+    choices["mail"] = "read" if mail else "off"
 
     trello = use("Trello", on("trello"))
     choices["trello"] = "read" if trello else "off"
@@ -164,7 +173,12 @@ def run_setup(
     # (4) Plan the config change and ask before touching an existing file.
     settings = dict(WORK_SETTINGS, **(MAIL_SETTINGS if mail else {}))
     doc, changes = plan_config(target, settings)
-    mcp_changed = trello and upsert_mcp_server(doc, src.trello_mcp_entry())
+    if trello:
+        mcp_changed = upsert_mcp_server(doc, src.trello_mcp_entry())
+    else:
+        mcp_changed = remove_mcp_server(doc, TRELLO_SERVER)
+        if any(saved.get(n) for n in src.TRELLO_ENV):
+            click.echo(f"Trello is off; its keys remain in {env_file}.")
     if mail:
         click.echo(UNREDACTED)
     write_cfg = bool(changes or mcp_changed)
@@ -175,7 +189,8 @@ def run_setup(
         for change in changes:
             click.echo(f"  {change.key}: {_show(change.old)} -> {_show(change.new)}")
         if mcp_changed:
-            click.echo("  tools.mcp.servers: read-only trello entry")
+            what = "read-only trello entry" if trello else "trello entry removed"
+            click.echo(f"  tools.mcp.servers: {what}")
         if not yes and not click.confirm(
             "Apply these changes? A backup is kept.", default=False
         ):

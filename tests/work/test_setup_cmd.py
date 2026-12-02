@@ -36,9 +36,10 @@ def fake_home(tmp_path, monkeypatch):
 
 
 class FakeTesters:
-    def __init__(self, mail=(True, "ok"), trello=True, gdrive=True):
+    def __init__(self, mail=(True, "ok"), trello=True, gdrive=True, folders=True):
         self.calls: list[tuple] = []
         self._mail, self._trello, self._gdrive = mail, trello, gdrive
+        self._folders = folders
 
     def build(self) -> Testers:
         def imap(email, password, host):
@@ -55,7 +56,8 @@ class FakeTesters:
 
         def paths(paths, *, git):
             self.calls.append(("paths", tuple(paths), git))
-            return SourceResult("repos" if git else "folders", True, "fine")
+            ok = True if git else self._folders
+            return SourceResult("repos" if git else "folders", ok, "checked")
 
         def claude_sessions():
             self.calls.append(("claude_sessions",))
@@ -174,23 +176,28 @@ def test_failing_source_does_not_abort(fake_home, caplog):
         mail=(False, "IMAP login failed: check the app password."),
         trello=False,
         gdrive=True,
+        folders=False,
     )
     text = (
         f"{SENTINEL}\n"
         f"y\nme@example.invalid\n\n{IMAP_PW}\n"
         f"y\n{TRELLO_KEY}\n{TRELLO_TOKEN}\n"
         f"y\nclient-id\n{GOOGLE_SECRET}\n"
-        "n\nn\nn\n"
+        "y\n/no/such/folder\nn\nn\n"
     )
     result = _run([], text, fake)
     assert result.exit_code == 0, result.output
     assert "FAIL mail: IMAP login failed" in result.output
     assert "FAIL trello:" in result.output
     assert "PASS gdrive:" in result.output
+    assert "FAIL folders:" in result.output
+    assert "Setup done" in result.output
+    assert "Next: uv run jarvis work doctor" in result.output
     assert ("imap", "me@example.invalid", "imap.zoho.in") in fake.calls
     choices = read_sources()
     assert choices["mail"] == choices["trello"] == choices["gdrive"] == "read"
     assert choices["claude_sessions"] == "off"
+    assert choices["folders"] == ["/no/such/folder"]
     _clean(result, caplog)
 
 
@@ -295,4 +302,88 @@ def test_new_access_key_flag_rotates(fake_home, caplog):
     assert new != old and len(new) == 43
     assert "jarvis work start" in result.output
     assert new not in result.output and old not in result.output
+    _clean(result, caplog)
+
+
+def test_trello_off_after_on_removes_server(fake_home, caplog):
+    on = f"{SENTINEL}\nn\ny\n{TRELLO_KEY}\n{TRELLO_TOKEN}\nn\nn\nn\nn\n"
+    assert _run([], on).exit_code == 0
+    path = get_config_path()
+    path.write_text("# mine\n" + path.read_text())
+    result = _run([], f"\n{ALL_OFF}y\n")
+    assert result.exit_code == 0, result.output
+    assert "tools.mcp.servers: trello entry removed" in result.output
+    assert f"its keys remain in {env_path()}" in result.output
+    text = path.read_text()
+    assert "# mine" in text
+    servers = json.loads(str(tomlkit.parse(text)["tools"]["mcp"]["servers"]))
+    assert [s for s in servers if s.get("name") == "trello"] == []
+    assert read_sources()["trello"] == "off"
+    _clean(result, caplog)
+
+
+def test_trello_off_declined_keeps_server(fake_home, caplog):
+    on = f"{SENTINEL}\nn\ny\n{TRELLO_KEY}\n{TRELLO_TOKEN}\nn\nn\nn\nn\n"
+    assert _run([], on).exit_code == 0
+    before = get_config_path().read_bytes()
+    result = _run([], f"\n{ALL_OFF}n\n")
+    assert "Config left unchanged" in result.output
+    assert get_config_path().read_bytes() == before
+    _clean(result, caplog)
+
+
+def test_rerun_keeps_saved_mail_and_drive_login(fake_home, monkeypatch, caplog):
+    from openjarvis.work import sources
+
+    first = (
+        f"{SENTINEL}\ny\nme@example.invalid\n\n{IMAP_PW}\nn\n"
+        f"y\nclient-id\n{GOOGLE_SECRET}\nn\nn\nn\n"
+    )
+    assert _run([], first).exit_code == 0
+    seen = []
+
+    def offline(name, choices, **kw):
+        seen.append((name, kw))
+        return SourceResult(name, True, "saved login found")
+
+    monkeypatch.setattr(sources, "status", offline)
+    fake = FakeTesters()
+    # Empty address and client id: keep the saved logins, no secret prompts.
+    result = _run([], "\ny\n\nn\ny\n\nn\nn\nn\n", fake)
+    assert result.exit_code == 0, result.output
+    assert "App password" not in result.output
+    assert "Google client secret" not in result.output
+    assert seen == [("mail", {}), ("gdrive", {})]
+    assert not [c for c in fake.calls if c[0] in ("imap", "gdrive")]
+    assert "PASS mail: saved login found" in result.output
+    assert "PASS gdrive: saved login found" in result.output
+    choices = read_sources()
+    assert choices["mail"] == choices["gdrive"] == "read"
+    _clean(result, caplog)
+
+
+def test_first_run_mail_without_address_is_off(fake_home, caplog):
+    result = _run([], f"{SENTINEL}\ny\n\n" + "n\n" * 5)
+    assert result.exit_code == 0, result.output
+    assert "No mail address given, so mail stays off." in result.output
+    assert "FAIL mail" not in result.output
+    assert "unredacted" not in result.output
+    assert read_sources()["mail"] == "off"
+    assert "security" not in tomlkit.parse(get_config_path().read_text())
+    _clean(result, caplog)
+
+
+def test_unreadable_env_stops_cleanly(fake_home, caplog):
+    fake_home.mkdir(mode=0o700)
+    env_path().write_text(f"ANTHROPIC_API_KEY={SENTINEL}\n")
+    os.chmod(env_path(), 0o000)
+    try:
+        result = _run([], f"{SENTINEL}\n{ALL_OFF}")
+    finally:
+        os.chmod(env_path(), 0o600)
+    assert result.exit_code == 1
+    assert f"Cannot read {env_path()}" in result.output
+    assert not isinstance(result.exception, PermissionError)
+    assert not get_config_path().exists()
+    assert not (fake_home / "work-sources.toml").exists()
     _clean(result, caplog)
