@@ -174,7 +174,10 @@ def run_item(item_id: str) -> Optional[ap.WorkItem]:
         return _fail(item_id, "Stored arguments unreadable; nothing was run.")
     if item.provenance.startswith("agent_run:"):
         return _fail(item_id, AGENT_RUN)
-    tool = resolve_tool(item, None)
+    try:
+        tool = resolve_tool(item, None)
+    except (ValueError, OSError, TypeError):  # bad config: claimed, never run
+        tool = None
     if tool is None:
         return _fail(item_id, NOT_RESOLVED)
     # built here from config (not the live instance): close its MCP client after

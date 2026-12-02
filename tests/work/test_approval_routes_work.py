@@ -17,7 +17,6 @@ from openjarvis.tools._stubs import BaseTool, ToolSpec
 from openjarvis.tools.approval_store import ApprovalStore
 from openjarvis.work import approvals as ap
 from openjarvis.work import free_list, gate, runner
-from openjarvis.work import routes as work_routes
 
 KEY = "test-access-key"
 ARGS = {"card": "example", "text": "hello"}
@@ -278,7 +277,7 @@ def test_approved_item_runs_after_restart(env, monkeypatch):
         assert client.post(f"/v1/approvals/{wid}/approve").status_code == 200
         time.sleep(0.1)
         assert runner.status(wid)["state"] == "approved" and tool.calls == []
-    work_routes.mount(FastAPI())  # simulated restart
+    include_all_routes(FastAPI())  # simulated restart
     assert _wait(wid)["state"] == "done" and tool.calls == [ARGS]
 
 
@@ -337,6 +336,29 @@ def test_upstream_approve_after_deny_is_409(env_off):
         "status": "denied",
     }
     assert upstream.get_action(uid).status == "denied"
+
+
+def test_upstream_deny_after_approve_is_409(env_off):
+    _, client, upstream = env_off
+    uid = _upstream(upstream)
+    assert client.post(f"/v1/approvals/{uid}/approve").status_code == 200
+    r = client.post(f"/v1/approvals/{uid}/deny")
+    assert r.status_code == 409
+    assert r.json()["detail"] == {"id": uid, "status": "approved"}
+    assert upstream.get_action(uid).status == "approved"
+
+
+def test_unresolvable_config_fails_without_running(env, monkeypatch):
+    _, client, _ = env
+    wid = _queue(None, instance=None, provenance="mcp:srv:fake_write")
+
+    def bad(*a, **k):
+        raise ValueError("bad servers file")
+
+    monkeypatch.setattr(runner, "_mcp_tool", bad)
+    client.post(f"/v1/approvals/{wid}/approve")
+    st = _wait(wid)
+    assert st["state"] == "failed" and "nothing was done" in st["detail"]
 
 
 def test_upstream_double_approve_is_409(env_off):
