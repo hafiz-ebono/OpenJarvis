@@ -377,6 +377,18 @@ def test_new_instance_does_not_inherit_an_old_token(env):
     assert gate.live_tool(token, prov) is None
 
 
+def test_token_from_another_process_does_not_resolve(env):
+    tool = WriteTool()
+    local = gate.live_token(tool)
+    counter = local.split(":")[1]
+    foreign = f"{'0' * 32}:{counter}"  # same counter, another process's prefix
+    assert foreign != local
+    wid = _queue(tool, instance=foreign)
+    item = _store_do(lambda s: ap.get(s, wid))
+    assert runner.resolve_tool(item, None) is None  # not the live local tool
+    assert gate.live_tool(foreign, free_list.provenance(tool)) is None
+
+
 def test_same_class_with_another_name_is_refused(env):
     other = WriteTool(name="other_write")  # same class, so same provenance
     wid = _queue(other)  # queued as fake_write, live instance serves other_write

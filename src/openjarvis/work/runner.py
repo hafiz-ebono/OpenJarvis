@@ -128,7 +128,7 @@ def resolve_tool(item: ap.WorkItem, config: Any) -> Optional[BaseTool]:
 def _resolve(item: ap.WorkItem, config: Any) -> Optional[BaseTool]:
     raw = _with_store(lambda s: s.get_action(item.id[2:]))
     instance = raw.payload.get("instance") if raw else None
-    if isinstance(instance, int):
+    if isinstance(instance, str):
         tool = gate.live_tool(instance, item.provenance)
         if tool is not None:
             return tool

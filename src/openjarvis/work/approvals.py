@@ -203,7 +203,7 @@ def queue(
     args: dict,
     *,
     timeout: float,
-    instance: Optional[int] = None,
+    instance: Optional[str] = None,
     unobserved: bool = False,
     extra: str = "",
 ) -> WorkItem:

@@ -14,6 +14,7 @@ import itertools
 import json
 import threading
 import time
+import uuid
 import weakref
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -34,8 +35,10 @@ _TOOL_THREAD_PREFIX = "openjarvis-tool-"  # _BoundedToolRunner worker names
 _WAITING: ContextVar[Optional[tuple[Optional[Callable]]]] = ContextVar(
     "work_user_waiting", default=None
 )
-_LIVE: "weakref.WeakValueDictionary[int, BaseTool]" = weakref.WeakValueDictionary()
-# Process-unique tokens, never reused (unlike id(), which CPython reuses after GC).
+_LIVE: "weakref.WeakValueDictionary[str, BaseTool]" = weakref.WeakValueDictionary()
+# Tokens unique across processes and restarts (unlike id(), which CPython reuses
+# after GC, or a bare counter, which restarts at 1 in every process).
+_PREFIX = uuid.uuid4().hex
 _TOKENS = itertools.count(1)
 _TOKEN_ATTR = "_work_live_token"
 # ponytail: a counter, not a BoundedSemaphore, so MAX_WAITERS is read per call.
@@ -81,19 +84,19 @@ def check_tools(tools: list[BaseTool]) -> None:
         live_token(t)
 
 
-def live_token(tool: BaseTool) -> Optional[int]:
+def live_token(tool: BaseTool) -> Optional[str]:
     """Register ``tool`` for later lookup; its token (None: cannot be tagged)."""
     attrs = getattr(tool, "__dict__", None)
     if not isinstance(attrs, dict):
         return None  # never resolvable by instance: fail closed
     token = attrs.get(_TOKEN_ATTR)
     if token is None:
-        token = attrs[_TOKEN_ATTR] = next(_TOKENS)
+        token = attrs[_TOKEN_ATTR] = f"{_PREFIX}:{next(_TOKENS)}"
     _LIVE[token] = tool
     return token
 
 
-def live_tool(instance: int, provenance: str) -> Optional[BaseTool]:
+def live_tool(instance: str, provenance: str) -> Optional[BaseTool]:
     tool = _LIVE.get(instance)
     if tool is None or fl.provenance(tool) != provenance:
         return None
