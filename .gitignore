@@ -132,3 +132,6 @@ learning.db
 minion_logs/
 *.oj-debug.json
 oj-debug.*.json
+
+# Work assistant local tools (npm copy)
+/.work-tools/
