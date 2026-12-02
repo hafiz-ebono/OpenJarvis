@@ -187,6 +187,17 @@ real action and stay gated (`test_runs_and_replies.py::test_agent_run_check_is_f
 | `system/core.py` | `JarvisSystem.wire_channel`, `_on_channel_message` | `message_reply_allowed` (direct chats only: Slack `D…`, Telegram private chats, WhatsApp 1:1; Discord and unknown channels refused) | `test_runs_and_replies.py::test_system_and_channel_agent_check_sender` |
 | `agents/channel_agent.py` | `ChannelAgent._handle_message` | `message_reply_allowed` (before the background run) | `test_runs_and_replies.py::test_system_and_channel_agent_check_sender` |
 
+## Setup and start
+
+`jarvis work start` runs the server and opens `/#ojw=<one-time token>`; the
+page trades the token once, within 5 minutes, for the access key. The route
+exists only when work mode is on and `start` launched the server.
+
+| File | Function | What it calls | Covering test |
+|---|---|---|---|
+| `server/app.py` | `create_app`, before the static mount | `work.start.mount_bootstrap` (adds the one-shot `POST /work-auth/exchange`; a no-op unless work mode is on, an access key is set and `start` passed a token hash) | `test_bootstrap_route.py::test_create_app_mounts_bootstrap_hook` (off: `test_bootstrap_route.py::test_exchange_not_mounted_when_off`) |
+| `frontend/src/main.tsx` (repository path) | pre-render, after `initApiBase` | `consumeBootstrapToken` from `frontend/src/work/bootstrap.ts` (a no-op without the `#ojw=` hash) | `test_bootstrap_route.py::test_main_tsx_calls_bootstrap`, `frontend/src/work/bootstrap.test.ts` |
+
 ## Updating from upstream
 
 1. Fetch upstream and merge it into a new branch of the fork, in its own

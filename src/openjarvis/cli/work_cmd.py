@@ -373,4 +373,14 @@ def doctor(live: bool) -> None:
     sys.exit(work_doctor.exit_code(checks))
 
 
+@work.command()
+@click.option("--port", type=int, default=None, help="Port (default: config).")
+@click.option("--no-browser", is_flag=True, help="Print a one-time link instead.")
+def start(port: int | None, no_browser: bool) -> None:
+    """Run the web app on this machine and sign the browser in once."""
+    from openjarvis.work import start as work_start
+
+    sys.exit(work_start.run_start(port=port, open_browser=not no_browser))
+
+
 __all__ = ["agent_tools", "run_loop", "work"]
