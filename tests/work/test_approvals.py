@@ -164,3 +164,113 @@ def test_upstream_store_untouched(tmp_path):
     }
     st.close()
     assert "work_outcomes" not in names
+
+
+def test_dedupe_keeps_warnings_and_run_parameters(s):
+    plain = _q(s)
+    risky = _q(s, unobserved=True)
+    assert risky.id != plain.id and "unobserved" in risky.description
+    assert _q(s, unobserved=True).id == risky.id
+    assert _q(s, extra="X").id not in (plain.id, risky.id)
+    other_timeout = ap.queue(s, "file_write", BUILTIN, {"a": 1}, timeout=99)
+    other_instance = ap.queue(
+        s, "file_write", BUILTIN, {"a": 1}, timeout=30, instance=7
+    )
+    assert len({plain.id, other_timeout.id, other_instance.id}) == 3
+
+
+def _proposal(s, hexid="abcdef012345"):
+    from openjarvis.tools.approval_store import TIER_HIGH
+
+    a = s.queue_action(
+        "file_write", "file_write {}", {}, "file_write:manual", TIER_HIGH
+    )
+    return a.id
+
+
+def test_chat_reply_cannot_approve_or_run_work_item(s):
+    from openjarvis.tools.proposals import approve_by_reply, run_approved
+
+    i = _q(s).id
+    raw = i[2:]
+    assert approve_by_reply(f"yes {raw}", s) == []
+    assert ap.get(s, i).state == "waiting"
+    ap.decide(s, i, True)
+
+    class Tool:
+        ran = 0
+
+        def execute(self, **kw):
+            Tool.ran += 1
+
+    assert run_approved(s, {"file_write": Tool()}) == [] and Tool.ran == 0
+    assert ap.get(s, i).state == "approved"
+
+
+def test_work_ignores_proposal_rows(s):
+    from openjarvis.tools.proposals import approve_by_reply, pending_proposals
+
+    p = _proposal(s)
+    assert ap.list_pending(s) == [] and ap.get(s, p) is None
+    assert ap.decide(s, p, True) == (False, "missing")
+    w = _q(s)
+    assert [a.id for a in pending_proposals(s)] == [p]
+    assert approve_by_reply(f"yes {p}", s) == [{"id": p, "approved": True}]
+    assert ap.claim(s, p) is False and ap.list_approved(s, 0) == []
+    ap.record(s, p, "done", "x")
+    assert s._conn.execute("SELECT COUNT(*) FROM work_outcomes").fetchone()[0] == 0
+    assert ap.get(s, w.id).state == "waiting"
+
+
+def test_record_only_for_executed_item(s):
+    i = _q(s).id
+    ap.record(s, i, "done", "early")
+    ap.decide(s, i, True)
+    ap.record(s, i, "done", "early")
+    assert s._conn.execute("SELECT COUNT(*) FROM work_outcomes").fetchone()[0] == 0
+    ap.claim(s, i)
+    ap.record(s, i, "done", "ok")
+    assert ap.get(s, i).state == "done"
+
+
+def test_claim_is_once_only_across_processes(s, tmp_path):
+    import subprocess
+    import sys
+    import time
+
+    i = _q(s).id
+    ap.decide(s, i, True)
+    go = tmp_path / "go"
+    code = (
+        "import sys,os,time\n"
+        "from openjarvis.work import approvals as ap\n"
+        "st=ap.work_store()\n"
+        "while not os.path.exists(sys.argv[2]): time.sleep(0.001)\n"
+        "print(ap.claim(st, sys.argv[1]))\n"
+    )
+    ps = [
+        subprocess.Popen(
+            [sys.executable, "-c", code, i, str(go)],
+            stdout=subprocess.PIPE,
+            text=True,
+        )
+        for _ in range(4)
+    ]
+    time.sleep(1.5)
+    go.write_text("")
+    outs = [p.communicate(timeout=60)[0].strip() for p in ps]
+    assert sorted(outs) == ["False", "False", "False", "True"]
+
+
+def test_symlinked_db_refused(work_on, tmp_path):
+    (tmp_path / "elsewhere.db").write_bytes(b"")
+    (tmp_path / "work_approvals.db").symlink_to(tmp_path / "elsewhere.db")
+    with pytest.raises(PermissionError):
+        ap.work_store()
+
+
+def test_db_owned_by_someone_else_refused(work_on, monkeypatch):
+    other = os.geteuid() + 1
+    monkeypatch.setattr(ap.os, "geteuid", lambda: other)
+    with pytest.raises(PermissionError):
+        ap.work_store()

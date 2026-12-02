@@ -59,16 +59,21 @@ def _write(store: ApprovalStore, sql: str, args: tuple) -> Optional[int]:
             return None
 
 
+# Rows written by this module carry payload {"work": 1}; old proposals never do.
+# Each side only touches its own rows (``work`` selects which).
+_IS_WORK = "COALESCE(json_extract(payload, '$.work'), 0) = ?"
+
+
 def transition(
-    store: ApprovalStore, action_id: str, src: str, dst: str
+    store: ApprovalStore, action_id: str, src: str, dst: str, *, work: bool = False
 ) -> Optional[bool]:
     """Atomically move ``src`` -> ``dst`` if not past TTL. None means DB busy."""
     now = _now()
     n = _write(
         store,
         "UPDATE pending_actions SET status = ?, decision_at = ? "
-        "WHERE id = ? AND status = ? AND expires_at > ?",
-        (dst, now, action_id, src, now),
+        f"WHERE id = ? AND status = ? AND expires_at > ? AND {_IS_WORK}",
+        (dst, now, action_id, src, now, int(work)),
     )
     return None if n is None else n == 1
 
@@ -87,8 +92,16 @@ def work_store() -> ApprovalStore:
     """Open the work approvals DB, created and kept owner-only (0600)."""
     path = get_config_dir() / "work_approvals.db"
     path.parent.mkdir(parents=True, exist_ok=True)
-    os.close(os.open(path, os.O_CREAT | os.O_RDWR, 0o600))
-    os.chmod(path, 0o600)
+    try:
+        fd = os.open(path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+    except OSError as exc:
+        raise PermissionError(f"refusing work approvals db {path}: {exc}") from None
+    try:
+        if os.fstat(fd).st_uid != os.geteuid():
+            raise PermissionError(f"refusing work approvals db {path}: not yours")
+        os.fchmod(fd, 0o600)
+    finally:
+        os.close(fd)
     store = ApprovalStore(str(path))
     store._conn.execute("PRAGMA busy_timeout=5000")
     store._conn.execute(
@@ -149,14 +162,20 @@ def _item(store: ApprovalStore, a: PendingAction) -> WorkItem:
     )
 
 
+def _is_work(a: Optional[PendingAction]) -> bool:
+    return a is not None and a.payload.get("work") == 1
+
+
 def get(store: ApprovalStore, item_id: str) -> Optional[WorkItem]:
+    # ponytail: reads share the connection without _WRITE_LOCK; a lock here
+    # would need to be re-entrant (decide calls get). Add if torn reads show up.
     a = store.get_action(_raw(item_id))
-    return _item(store, a) if a else None
+    return _item(store, a) if _is_work(a) else None
 
 
 def list_pending(store: ApprovalStore) -> list[WorkItem]:
     expire(store)
-    return [_item(store, a) for a in store.list_pending()]
+    return [_item(store, a) for a in store.list_pending() if _is_work(a)]
 
 
 def list_approved(store: ApprovalStore, older_than: float) -> list[WorkItem]:
@@ -164,7 +183,8 @@ def list_approved(store: ApprovalStore, older_than: float) -> list[WorkItem]:
     return [
         _item(store, a)
         for a in store.list_approved()
-        if datetime.fromisoformat(a.decision_at or a.created_at) <= cutoff
+        if _is_work(a)
+        and datetime.fromisoformat(a.decision_at or a.created_at) <= cutoff
     ]
 
 
@@ -180,14 +200,6 @@ def queue(
     extra: str = "",
 ) -> WorkItem:
     canon = json.dumps(args, sort_keys=True, ensure_ascii=True)
-    for a in store.list_pending():
-        if (
-            a.action_type == tool
-            and a.permission_key == provenance
-            and json.dumps(a.payload.get("args"), sort_keys=True, ensure_ascii=True)
-            == canon
-        ):
-            return _item(store, a)
     if provenance.startswith("mcp:"):
         desc = f"{tool} (mcp:{provenance.split(':')[1]}) {canon}"
     else:
@@ -196,12 +208,24 @@ def queue(
         desc += f" {extra}"
     if unobserved:
         desc += f" {UNOBSERVED_NOTE}"
+    for a in store.list_pending():
+        # reuse only a card that shows and runs exactly the same thing
+        if (
+            _is_work(a)
+            and a.action_type == tool
+            and a.permission_key == provenance
+            and a.description == desc
+            and a.payload.get("timeout") == timeout
+            and a.payload.get("instance") == instance
+        ):
+            return _item(store, a)
     payload = {
         "tool": tool,
         "provenance": provenance,
         "args": args,
         "timeout": timeout,
         "instance": instance,
+        "work": 1,
     }
     return _item(store, store.queue_action(tool, desc, payload, provenance, TIER_HIGH))
 
@@ -212,7 +236,7 @@ def decide(
     raw = _raw(item_id)
     expire(store)
     dst = STATUS_APPROVED if approve else STATUS_DENIED
-    ok = transition(store, raw, STATUS_PENDING, dst)
+    ok = transition(store, raw, STATUS_PENDING, dst, work=True)
     if ok is None:
         return None
     item = get(store, raw)
@@ -221,7 +245,10 @@ def decide(
 
 def claim(store: ApprovalStore, item_id: str) -> bool:
     """approved -> executed, once. Busy or lost race -> False."""
-    return transition(store, _raw(item_id), STATUS_APPROVED, STATUS_EXECUTED) is True
+    moved = transition(
+        store, _raw(item_id), STATUS_APPROVED, STATUS_EXECUTED, work=True
+    )
+    return moved is True
 
 
 def record(
@@ -233,6 +260,7 @@ def record(
     _write(
         store,
         "INSERT OR IGNORE INTO work_outcomes (id, outcome, detail, finished_at) "
-        "VALUES (?, ?, ?, ?)",
-        (_raw(item_id), outcome, detail, _now()),
+        "SELECT id, ?, ?, ? FROM pending_actions "
+        f"WHERE id = ? AND status = ? AND {_IS_WORK}",
+        (outcome, detail, _now(), _raw(item_id), STATUS_EXECUTED, 1),
     )
