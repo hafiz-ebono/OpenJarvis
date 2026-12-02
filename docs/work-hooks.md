@@ -128,6 +128,10 @@ of them work-mode hooks.
 | `tools/_stubs.py` | `ToolExecutor.execute`, right after the run | `work_gate.finish` (records the outcome before any later line can raise) | `test_gate.py::test_waiting_call_runs_once_after_approve`, `test_gate.py::test_capacity_exhausted_records_not_run`, `test_gate.py::test_non_result_return_still_records_outcome` |
 | `mcp/server.py` | `MCPServer._handle_tools_call` | re-raises `WorkModeError` (not an MCP error result) | `test_gate.py::test_mcp_server_does_not_swallow_work_mode_error` |
 | `server/agent_manager_routes.py` | `_stream_managed_agent`, tool loop | re-raises `WorkModeError` (not a tool error message) | `test_gate.py::test_sse_tool_loop_does_not_swallow_work_mode_error` |
+| `server/approval_routes.py` | `list_pending_approvals` | appends `work.runner.pending()` (`w-` items; empty with work mode off) | `test_approval_routes_work.py::test_pending_lists_both_stores`, `test_approval_routes_work.py::test_work_off_lists_only_upstream` |
+| `server/approval_routes.py` | `approve_action` | `work.routes.decide` (always: only a pending, unexpired item moves, once; 409 otherwise, 503 when the DB is busy; `w-` ids go to the work store) | `test_approval_routes_work.py::test_upstream_double_approve_is_409`, `test_approval_routes_work.py::test_approve_runs_once_from_stored_content` |
+| `server/approval_routes.py` | `deny_action` | `work.routes.decide` (same guard) | `test_approval_routes_work.py::test_upstream_approve_after_deny_is_409`, `test_approval_routes_work.py::test_approve_after_deny_changes_nothing` |
+| `server/api_routes.py` | `include_all_routes`, after the approval router | `work.routes.mount` (work mode only: `GET /v1/approvals/{id}` status route and a sweep that runs items approved before a restart) | `test_approval_routes_work.py::test_status_route_shows_result`, `test_approval_routes_work.py::test_approved_item_runs_after_restart` |
 
 Not hooked: `workflow/engine.py` (`_execute_node` for every node type, and the
 parallel stage) turns a `WorkModeError` into a failed step; the workflow then

@@ -1,0 +1,77 @@
+"""Approval routes for work mode, and the status guard for every approval.
+
+``decide`` backs the upstream approve/deny routes: an item moves only from
+pending, once, and only before it expires (work mode or not). ``w-`` ids go to
+the work store; the rest stay in the upstream store.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from fastapi import APIRouter, HTTPException
+
+from openjarvis.tools.approval_store import (
+    STATUS_APPROVED,
+    STATUS_DENIED,
+    STATUS_PENDING,
+    ApprovalStore,
+)
+from openjarvis.work import approvals as ap
+from openjarvis.work import runner
+from openjarvis.work.policy import work_mode
+
+router = APIRouter()
+_BUSY = "Approvals are busy, try again."
+
+
+def decide(store: ApprovalStore, action_id: str, *, approve: bool) -> dict[str, Any]:
+    """200 body, or HTTPException 404 (unknown), 409 (not pending), 503 (busy)."""
+    if action_id.startswith("w-"):
+        try:
+            res = runner.decide_and_schedule(action_id, approve)
+        except runner.StoreBusy:
+            raise HTTPException(status_code=503, detail=_BUSY) from None
+        if res is None:
+            raise HTTPException(status_code=404, detail="Action not found")
+        changed, state = res
+    else:
+        store.expire_stale()
+        if store.get_action(action_id) is None:
+            raise HTTPException(status_code=404, detail="Action not found")
+        dst = STATUS_APPROVED if approve else STATUS_DENIED
+        changed = ap.transition(store, action_id, STATUS_PENDING, dst)
+        if changed is None:
+            raise HTTPException(status_code=503, detail=_BUSY)
+        action = store.get_action(action_id)
+        state = action.status if action else "missing"
+    if not changed:
+        raise HTTPException(status_code=409, detail={"id": action_id, "status": state})
+    return {"status": "approved" if approve else "denied", "id": action_id}
+
+
+@router.get("/v1/approvals/{item_id}")
+async def approval_status(item_id: str) -> dict[str, Any]:
+    if item_id.startswith("w-"):
+        out = runner.status(item_id)
+    else:
+        from openjarvis.server.approval_routes import _get_store
+
+        a = _get_store().get_action(item_id)
+        out = a and {
+            "id": a.id,
+            "state": a.status,
+            "description": a.description,
+            "detail": "",
+        }
+    if out is None:
+        raise HTTPException(status_code=404, detail="Action not found")
+    return out
+
+
+def mount(app: Any) -> None:
+    """Work mode only: the status route (after ``/pending``) and a restart sweep."""
+    if not work_mode():
+        return
+    app.include_router(router)
+    runner.sweep_approved()

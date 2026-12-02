@@ -6,16 +6,17 @@ import logging
 from typing import Any, Dict, Optional
 
 from openjarvis.tools.approval_store import (
-    STATUS_APPROVED,
-    STATUS_DENIED,
     ApprovalStore,
     PendingAction,
 )
 
 try:
-    from fastapi import APIRouter, HTTPException
+    from fastapi import APIRouter
 except ImportError:
     raise ImportError("fastapi is required for approval routes")
+
+from openjarvis.work import routes as work_routes  # noqa: E402
+from openjarvis.work import runner as work_runner  # noqa: E402
 
 logger = logging.getLogger(__name__)
 
@@ -50,30 +51,22 @@ def _serialize(action: PendingAction) -> Dict[str, Any]:
 async def list_pending_approvals() -> Dict[str, Any]:
     store = _get_store()
     store.expire_stale()
-    actions = store.list_pending()
-    return {"actions": [_serialize(a) for a in actions], "count": len(actions)}
+    actions = [_serialize(a) for a in store.list_pending()] + work_runner.pending()
+    return {"actions": actions, "count": len(actions)}
 
 
 @router.post("/v1/approvals/{action_id}/approve")
 async def approve_action(action_id: str) -> Dict[str, Any]:
-    store = _get_store()
-    action = store.get_action(action_id)
-    if action is None:
-        raise HTTPException(status_code=404, detail="Action not found")
-    store.update_status(action_id, STATUS_APPROVED)
+    out = work_routes.decide(_get_store(), action_id, approve=True)
     logger.info("Action %s approved via UI", action_id)
-    return {"status": "approved", "id": action_id}
+    return out
 
 
 @router.post("/v1/approvals/{action_id}/deny")
 async def deny_action(action_id: str) -> Dict[str, Any]:
-    store = _get_store()
-    action = store.get_action(action_id)
-    if action is None:
-        raise HTTPException(status_code=404, detail="Action not found")
-    store.update_status(action_id, STATUS_DENIED)
+    out = work_routes.decide(_get_store(), action_id, approve=False)
     logger.info("Action %s denied via UI", action_id)
-    return {"status": "denied", "id": action_id}
+    return out
 
 
 __all__ = ["router"]

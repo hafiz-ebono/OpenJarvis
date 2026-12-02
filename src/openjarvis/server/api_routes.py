@@ -1330,6 +1330,9 @@ def include_all_routes(app) -> None:
     )
 
     app.include_router(approval_router)
+    from openjarvis.work import routes as work_routes  # noqa: PLC0415
+
+    work_routes.mount(app)  # after the approval router: /pending matches first
     app.include_router(agents_router)
     app.include_router(memory_router)
     app.include_router(traces_router)
