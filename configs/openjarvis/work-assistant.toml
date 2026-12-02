@@ -23,7 +23,7 @@ enabled = true
 [security]
 profile = "personal"
 # PII scanner off: it would redact recipient addresses in everything sent to
-# the model, so propose_save_mail_draft gets "invalid address". Work content
+# the model, so save_mail_draft gets "invalid address". Work content
 # (incl. email addresses) reaches Anthropic unredacted; the secret scanner and
 # the rest of the profile stay on. See docs/work-assistant.md, "Security".
 pii_scanner = false

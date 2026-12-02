@@ -405,6 +405,8 @@ class GitLogTool(BaseTool):
                 success=True,
                 metadata={"returncode": 0},
             )
+        except WorkModeError:
+            raise
         except Exception as exc:
             logger.debug("Rust git_log fallback to CLI: %s", exc)
 

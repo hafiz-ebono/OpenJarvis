@@ -4,7 +4,7 @@ Collection is isolated per source (mail, Trello, Drive, git, Claude sessions): a
 failure becomes "<source> unavailable: <reason>" and the rest still run. The
 summarizer gets no tools at all; collectors only receive ``status_tools`` which
 is ``build_work_tools(interactive=False)`` plus the read-only git/retrieval
-tools, with every write/propose/approval tool filtered out as a second guard.
+tools, with every write/approval tool filtered out as a second guard.
 """
 
 from __future__ import annotations
@@ -87,11 +87,7 @@ def status_tools(config: Any) -> list:
         if n not in have and ToolRegistry.contains(n)
     ]
     return [
-        t
-        for t in tools
-        if t.spec.name in _ALLOWED
-        and t.spec.name not in _FORBIDDEN
-        and not t.spec.name.startswith("propose_")
+        t for t in tools if t.spec.name in _ALLOWED and t.spec.name not in _FORBIDDEN
     ]
 
 

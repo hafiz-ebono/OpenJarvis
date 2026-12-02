@@ -161,7 +161,8 @@ def _queued(name: str, item_id: str) -> Approval:
             name,
             item_id,
             f"Queued for approval as {item_id}: {name}. Not run yet. Do not "
-            "retry; it runs once the user approves it in the browser.",
+            "retry; the user decides in the browser. Tell the user it waits "
+            "for their approval.",
         ),
     )
 
@@ -228,8 +229,7 @@ def _wait(store, name: str, item_id: str) -> Approval:
                     name,
                     item_id,
                     f"{item_id} ({name}): still waiting ({state}). Not run by "
-                    "this call. Do not retry; it runs once the user approves it "
-                    "in the browser.",
+                    "this call. Do not retry; the user decides in the browser.",
                 ),
             )
         time.sleep(POLL_SECONDS)

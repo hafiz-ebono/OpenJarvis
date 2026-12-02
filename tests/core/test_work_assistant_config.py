@@ -46,7 +46,7 @@ def test_agent_tools_are_read_only_git(tmp_path, monkeypatch):
 
 
 def test_pii_scanner_off_but_secret_scanner_kept(tmp_path, monkeypatch):
-    """Recipient addresses must reach the model unredacted (propose_save_mail_draft);
+    """Recipient addresses must reach the model unredacted (save_mail_draft);
     the explicit TOML value wins over the profile, secret scanning stays on."""
     monkeypatch.setenv("OPENJARVIS_HOME", str(tmp_path))
     cfg = load_config(TEMPLATE)

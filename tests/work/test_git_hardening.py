@@ -251,3 +251,18 @@ def test_submodule_program_runs_without_work_mode(work_off, work_off_marks):
     repo, marks = work_off_marks
     subprocess.run(["git", "status", "--porcelain"], cwd=repo, capture_output=True)
     assert [p.name for p in marks.iterdir()] == ["clean"]
+
+
+def test_git_log_does_not_swallow_work_mode_error(work_on, monkeypatch):
+    from openjarvis.core.types import ToolResult
+    from openjarvis.tools import git_tool
+
+    def refuse(_get):
+        raise WorkModeError("unreadable")
+
+    monkeypatch.setattr(git_tool, "rust_git", refuse)
+    monkeypatch.setattr(
+        git_tool, "_run_git", lambda cmd, cwd: ToolResult("git_log", "ran", True)
+    )
+    with pytest.raises(WorkModeError):
+        GitLogTool().execute(repo_path=".", count=1)

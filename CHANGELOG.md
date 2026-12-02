@@ -16,13 +16,15 @@ engine, non-Claude cloud models and remote "local" engines are refused,
 `jarvis serve` requires an API key, speech stays local and analytics are off.
 A missing config file named explicitly is an error, and `init`, `quickstart` and
 the installer refuse to overwrite a config that has work mode on.
-This covers model requests only, with exceptions listed under "Limitations" in
-`docs/work-assistant.md` section 13; actions such as web search are not gated.
+Reads on a short list are free; every other tool call, including web search,
+waits for one click in the browser approval bell and then runs once from the
+stored arguments (see `docs/work-assistant.md` section 13, with its
+"Limitations").
 Upstream hooks are listed in `docs/work-hooks.md`.
 
 **Work assistant** — `jarvis work` chat and `jarvis work status` daily summary
 over mail, Trello (read-only MCP), Drive, git and Claude sessions, with
-approval-gated writes (typed `yes <id>`), Claude session and claude.ai export
+writes approved in the browser (`jarvis serve`), Claude session and claude.ai export
 connectors, and a leak-guard test. See `docs/work-assistant.md`.
 The leak guard compares against the newest of `upstream/main` and `origin/main`.
 

@@ -463,7 +463,7 @@ def _stay_in_repo(git: str, cwd: str, env: dict[str, str]) -> None:
 # and folders of credentials.
 _SECRET_FILES = ("env", "config.toml", "cloud-keys.env", ".vault_key")
 _SECRET_NAMES = ("*.db", "*.db-wal", "*.db-shm", "*.sqlite*")
-_SECRET_PATHS = ("connectors/*.json", "whatsapp_baileys_bridge/auth*")
+_SECRET_PATHS = ("connectors/*.json", "mcp/*.json", "whatsapp_baileys_bridge/auth*")
 _PROCESS_DIRS = ("/proc", "/dev/fd")  # this process's memory, env, open files
 
 

@@ -280,7 +280,9 @@ approval tools are filtered out (`test_agent_tool_list_has_no_write_or_exec_tool
 The CLI applies its own allowlist on top: only `git_status`, `git_diff`,
 `git_log`, `retrieval`, the Trello read tools and the gated writes pass.
 Tools from any other MCP server are dropped.
-Tools needing a confirmation prompt are refused, not prompted. Tool calls in
+There are no confirmation prompts: the browser click is the approval, so
+`save_mail_draft` (which outside work mode needs a prompt) runs after its click
+without one. Tool calls in
 one model turn run one after another (`parallel_tools=False`).
 
 **Approvals.** Approval is browser-only. Typing `yes <id>` or `no <id>` does
@@ -302,7 +304,7 @@ nothing: the CLI says so and does not send the line to the model.
 - Model replies are printed with every line prefixed `jarvis> `. ANSI styling
   and control characters are removed, whitespace is collapsed, and each line is
   capped at 500 characters. A reply line that imitates the CLI listing is
-  replaced by `[line removed: imitates the CLI proposal listing]`.
+  replaced by `[line removed: imitates the CLI approval listing]`.
 - Nothing the model writes, and no tool output, can approve anything.
 
 **No voice approvals.** `jarvis work` is text only. `jarvis chat --voice` is the
@@ -530,8 +532,13 @@ reads. Where the model asked from decides what happens next:
 - **Nobody is waiting** (scheduled runs, managed agents, channel replies,
   `jarvis chat`, `jarvis ask`, the MCP server): the call is queued at once and
   the tool reports "Queued for approval as w-...". The model is told not to
-  retry. The call runs after you approve it, and it runs once with the exact
-  values you were shown.
+  retry. After your click, `jarvis serve` runs it once, with the exact values
+  you were shown, only when it can still reach the tool: a call queued inside
+  the server process while that tool is still loaded, a Trello (or other
+  configured MCP server) write rebuilt from the config, or `save_mail_draft`.
+  Anything else (for example a call queued by `jarvis chat`, `jarvis ask` or
+  another process that has exited) shows as failed, "nothing was done", and
+  must be asked for again.
 
 A call that was approved but cannot finish shows as failed or unknown, with
 advice to check the outside system; it is never run a second time.
@@ -600,11 +607,15 @@ approve.
 ### Limitations
 
 - The Work page and approval cards inside chat are not built yet; for now,
-  approve from the bell. Proactive agent actions need two clicks (approve the
-  proactive item, then the run that carries it out).
-- `jarvis chat` and `jarvis ask` do not resume after you approve: the call
-  queues; it runs after you approve it (while `jarvis serve` is running), but
-  the session has moved on. Reads that a managed agent
+  approve from the bell. A proactive agent action does not run by itself after
+  you approve its item: an agent must then call `execute_pending_actions` with
+  its id, and that call needs its own click. Proactive notifications sent with
+  `channel_send` need one click each.
+- `jarvis chat` and `jarvis ask` do not wait: the call queues, and since the
+  tool lived in that process, approving it later usually ends as "nothing was
+  done"; ask again from the web app chat or `jarvis work`. Only calls to a
+  configured MCP server (such as Trello writes) and `save_mail_draft` run later
+  from the server. Reads that a managed agent
   gets through a wrapper tool also ask. Agent admin routes answer an error
   with the queued id until approved. The `rlm` agent needs a click per step. A
   chat that sets its own model does not pause; its calls queue.

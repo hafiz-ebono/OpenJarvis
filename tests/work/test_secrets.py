@@ -35,6 +35,7 @@ UNDER_CONFIG_DIR = [
     "cloud-keys.env",
     ".vault_key",
     "connectors/gmail.json",
+    "mcp/trello.json",  # tokens written by `jarvis add`
     "approvals.db",
     "work_approvals.db",
     "work_approvals.db-wal",

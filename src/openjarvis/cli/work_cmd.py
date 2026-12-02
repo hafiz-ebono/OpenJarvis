@@ -62,7 +62,7 @@ QUEUED = (
 )
 _ID_RE = re.compile(r"\b[0-9a-f]{12}\b", re.IGNORECASE)
 _DECISION_WORD_RE = re.compile(r"\b(yes|no|approve|deny)\b", re.IGNORECASE)
-BLANKED = "[line removed: imitates the CLI proposal listing]"
+BLANKED = "[line removed: imitates the CLI approval listing]"
 MAX_LINE = 500
 # Bidi controls, zero-width and invisible chars, line/paragraph separators.
 _UNSAFE_EXTRA = frozenset(
