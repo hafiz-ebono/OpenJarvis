@@ -62,9 +62,9 @@ def mount_bootstrap(app: Any, api_key: str) -> None:
             body += chunk
             if len(body) > _MAX_BODY:
                 return deny(413)
-        origin = request.headers.get("origin")
+        origin = request.headers.get("origin")  # browsers send it on every POST
         port = (request.scope.get("server") or ("", 0))[1]  # the socket, not Host
-        if origin is not None and origin not in (
+        if origin not in (
             f"http://127.0.0.1:{port}",
             f"http://localhost:{port}",
         ):
@@ -95,6 +95,7 @@ def _stop(child: Any) -> None:
         child.wait(10)
     except subprocess.TimeoutExpired:
         child.kill()
+        child.wait()
 
 
 def run_start(
@@ -162,6 +163,9 @@ def run_start(
             _stop(child)
             click.echo("Error: the server did not answer within 60 seconds.")
             return 1
+        if child.poll() is not None:  # something else answered /health
+            click.echo("Error: the server stopped; see the output above.")
+            return child.returncode or 1
 
         one_time = f"{base}#ojw={token}"
         if open_browser and opener(one_time):
@@ -174,6 +178,9 @@ def run_start(
         _stop(child)
         click.echo("Stopped.")
         return 0
+    except BaseException:  # never leave the server running on our way out
+        _stop(child)
+        raise
 
 
 __all__ = [

@@ -25,7 +25,8 @@ MAIN_TSX = Path(__file__).parents[2] / "frontend" / "src" / "main.tsx"
 def _client(key=KEY):
     app = FastAPI()
     start.mount_bootstrap(app, key)
-    return TestClient(app)
+    # TestClient's socket port is 80; browsers send Origin on every POST.
+    return TestClient(app, headers={"Origin": "http://127.0.0.1:80"})
 
 
 def test_exchange_once(work_on, monkeypatch):
@@ -79,6 +80,17 @@ def test_exchange_rejects_foreign_origin(work_on, monkeypatch):
     assert ok.status_code == 200
 
 
+def test_exchange_needs_an_origin(work_on, monkeypatch):
+    monkeypatch.setenv(BOOTSTRAP_ENV, SHA)
+    client = _client()
+    del client.headers["origin"]
+    assert client.post(EXCHANGE_PATH, json={"token": TOKEN}).status_code == 403
+    ok = client.post(
+        EXCHANGE_PATH, json={"token": TOKEN}, headers={"Origin": "http://localhost:80"}
+    )
+    assert ok.status_code == 200
+
+
 @pytest.mark.parametrize("case", ["work_off", "no_env", "no_key"])
 def test_exchange_not_mounted_when_off(case, tmp_path, monkeypatch, request):
     request.getfixturevalue("work_off" if case == "work_off" else "work_on")
@@ -105,7 +117,9 @@ def test_create_app_mounts_bootstrap_hook(work_on, monkeypatch):
     cfg.traces.enabled = False
     client = TestClient(create_app(engine, "test-model", config=cfg, api_key="k"))
     assert client.get("/v1/models").status_code == 401
-    resp = client.post(EXCHANGE_PATH, json={"token": TOKEN})
+    resp = client.post(
+        EXCHANGE_PATH, json={"token": TOKEN}, headers={"Origin": "http://127.0.0.1:80"}
+    )
     assert resp.status_code == 200
     assert resp.json() == {"api_key": "k"}
 

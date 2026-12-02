@@ -229,3 +229,48 @@ def test_no_browser_prints_one_time_url(home, monkeypatch, how):
     assert f"http://127.0.0.1:{port}/#ojw=" in line
     assert ACCESS not in result.output
     assert "Open: " not in result.output
+
+
+def test_probe_error_stops_server(home, monkeypatch):
+    fakes = Fakes()
+
+    def broken(url, timeout):
+        raise ValueError("unexpected")
+
+    fakes.probe = broken
+    result = _start(monkeypatch, fakes, ["--port", str(free_port())])
+    assert isinstance(result.exception, ValueError)
+    assert fakes.child.terminated
+
+
+def test_child_gone_after_health_opens_nothing(home, monkeypatch):
+    class DiesAfterProbe(FakeChild):
+        def poll(self):  # like Popen, poll sets returncode
+            self.returncode = 3 if fakes.probes else None
+            return self.returncode
+
+    fakes = Fakes(child=DiesAfterProbe())
+    result = _start(monkeypatch, fakes, ["--port", str(free_port())])
+    assert result.exit_code == 3
+    assert "the server stopped" in result.output
+    assert fakes.urls == []
+    assert "#ojw=" not in result.output
+
+
+def test_stop_waits_after_kill():
+    calls = []
+
+    class Stuck:
+        def terminate(self):
+            calls.append("terminate")
+
+        def wait(self, timeout=None):
+            calls.append(f"wait {timeout}")
+            if timeout:
+                raise start.subprocess.TimeoutExpired("serve", timeout)
+
+        def kill(self):
+            calls.append("kill")
+
+    start._stop(Stuck())
+    assert calls == ["terminate", "wait 10", "kill", "wait None"]
