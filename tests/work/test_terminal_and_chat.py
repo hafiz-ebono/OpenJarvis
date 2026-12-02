@@ -421,3 +421,18 @@ def test_mail_draft_runs_through_gate(work_on, monkeypatch, tmp_path):
     runner.run_item(item_id)
     assert len(fake.appended) == 1
     assert b"Subject: Hi" in fake.appended[0][3]
+
+
+def test_server_chat_can_wait_for_an_agent_run_click(work_on):
+    class RunAgent:
+        _model = "claude-x"
+
+        def run(self, text, context=None, **kw):
+            run_id = gate.approve_agent_run("claude_code", text)
+            return AgentResult(content=f"started {run_id}", turns=1)
+
+    approver, seen = _approve_when_queued()
+    th, out = _chat(RunAgent(), "claude-x")
+    th.join(10)
+    approver.join(5)
+    assert out["resp"].choices[0].message.content == f"started {seen['item'].id}"
