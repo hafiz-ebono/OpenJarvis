@@ -154,20 +154,28 @@ exits mid-run, or the tool runner is already shut down), the card reads
 
 ## Agent runs and channel replies
 
-Senders are listed in `[work] reply_senders` as `"<channel>:<sender id>"`;
-others get no ack, no reply and no agent run, and are logged with a short hash.
+Work mode answers an inbound message (ack, reply or agent run) only from a
+sender listed in `[work] reply_senders` as `"<channel>:<sender id>"` (matched
+trimmed and case-insensitive), only in a direct (1:1) conversation, and never on
+mail (`email`, `gmail`): a From header is not an authenticated sender. Others
+are ignored and logged with a short hash. Residual risk: an SMS sender
+(Twilio) can be spoofed at the carrier level, so a listed number is trusted only
+as far as the phone network is. Any tool action a reply triggers still goes
+through the approval gate.
 
 | File | Function | What it calls | Covering test |
 |---|---|---|---|
 | `agents/claude_code.py` | `ClaudeCodeAgent.run`, first line | `work.gate.approve_agent_run` (one click approves the whole unobserved run; it starts only in the waiting caller) | `test_runs_and_replies.py::test_claude_code_run_needs_a_click` |
-| `agents/claude_code.py` | `ClaudeCodeAgent.run`, `subprocess.run` | `env=agent_run_env()` (work mode: no `OPENJARVIS_API_KEY` or server API key) | `test_runs_and_replies.py::test_claude_code_run_gets_no_access_key` |
-| `server/channel_bridge.py` | `ChannelBridge.handle_incoming`, first line | `reply_allowed` (before commands and chat) | `test_runs_and_replies.py::test_unlisted_sender_gets_no_reply` |
-| `channels/slack_daemon.py` | `handle_dm` | `reply_allowed` (before the ack) | `test_runs_and_replies.py::test_slack_dm_and_imessage_handler_check_sender` |
-| `server/agent_manager_routes.py` | iMessage `handler` in `bind_channel` | `reply_allowed` (the bound chat identifier; the daemon passes no sender) | `test_runs_and_replies.py::test_slack_dm_and_imessage_handler_check_sender` |
+| `agents/claude_code.py` | `ClaudeCodeAgent.run`, `subprocess.run` | `env=agent_run_env(started=run_id)` (no `OPENJARVIS_API_KEY` or server API key; records the run as started) | `test_runs_and_replies.py::test_claude_code_run_gets_no_access_key`, `test_runs_and_replies.py::test_claude_code_setup_failure_is_not_recorded_as_started` |
+| `agents/claude_code.py` | `ClaudeCodeAgent._ensure_runner`, `npm install` | `env=agent_run_env()` | `test_runs_and_replies.py::test_runner_install_gets_no_access_key` |
+| `server/channel_bridge.py` | `ChannelBridge.handle_incoming`, first line | `reply_allowed` (before commands and chat; covers the Twilio, SendBlue, BlueBubbles and WhatsApp webhooks) | `test_runs_and_replies.py::test_unlisted_sender_gets_no_reply` |
+| `channels/slack_daemon.py` | `handle_dm` | `reply_allowed(..., direct=channel_type == "im")` (before the ack) | `test_runs_and_replies.py::test_slack_dm_checks_sender_and_dm` |
+| `channels/imessage_daemon.py` | `poll_new_messages` | selects the sender (`handle.id`) of each message | `test_runs_and_replies.py::test_imessage_daemon_answers_only_the_listed_contact` |
+| `channels/imessage_daemon.py` | `run_daemon` | `imessage_reply_allowed` (sender is the chat's own contact and listed; covers the server bind route and `jarvis channels imessage-start`) | `test_runs_and_replies.py::test_imessage_daemon_answers_only_the_listed_contact` |
 | `server/webhook_routes.py` | `_handle_twilio`, first line | `reply_allowed` (before the ack and the direct agent fallback) | `test_runs_and_replies.py::test_twilio_and_sendblue_send_no_ack_to_unlisted` |
 | `server/webhook_routes.py` | `_handle_and_reply` (SendBlue) | `reply_allowed` (before the acks) | `test_runs_and_replies.py::test_twilio_and_sendblue_send_no_ack_to_unlisted` |
-| `system/core.py` | `JarvisSystem.wire_channel`, `_on_channel_message` | `reply_allowed` | `test_runs_and_replies.py::test_system_and_channel_agent_check_sender` |
-| `agents/channel_agent.py` | `ChannelAgent._handle_message` | `reply_allowed` (before the background run) | `test_runs_and_replies.py::test_system_and_channel_agent_check_sender` |
+| `system/core.py` | `JarvisSystem.wire_channel`, `_on_channel_message` | `message_reply_allowed` (direct chats only: Slack `D…`, Telegram private chats, WhatsApp 1:1; Discord and unknown channels refused) | `test_runs_and_replies.py::test_system_and_channel_agent_check_sender` |
+| `agents/channel_agent.py` | `ChannelAgent._handle_message` | `message_reply_allowed` (before the background run) | `test_runs_and_replies.py::test_system_and_channel_agent_check_sender` |
 
 ## Updating from upstream
 

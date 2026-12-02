@@ -90,7 +90,9 @@ def run_slack_daemon(
     @app.event("message")
     def handle_dm(event: dict, say: Any) -> None:
         text = event.get("text", "")
-        if not text or not reply_allowed("slack", event.get("user", "")):
+        if not text or not reply_allowed(
+            "slack", event.get("user", ""), direct=event.get("channel_type") == "im"
+        ):
             return
 
         ts = event.get("ts", "")

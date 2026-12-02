@@ -154,6 +154,7 @@ class ClaudeCodeAgent(BaseAgent):
                 check=True,
                 capture_output=True,
                 timeout=120,
+                env=agent_run_env(),
             )
 
         return dest
@@ -173,7 +174,7 @@ class ClaudeCodeAgent(BaseAgent):
         Spawns ``node index.mjs``, writes a JSON request to stdin, and
         reads sentinel-delimited JSON output from stdout.
         """
-        approve_agent_run("claude_code", input)
+        run_id = approve_agent_run("claude_code", input)
         denied = self._execution_denied_result()
         if denied is not None:
             return denied
@@ -199,7 +200,7 @@ class ClaudeCodeAgent(BaseAgent):
                 capture_output=True,
                 text=True,
                 timeout=self._timeout,
-                env=agent_run_env(),
+                env=agent_run_env(started=run_id),
             )
         except subprocess.TimeoutExpired:
             self._emit_turn_end(turns=1, error=True)

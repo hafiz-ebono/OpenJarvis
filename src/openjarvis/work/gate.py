@@ -283,15 +283,16 @@ def finish(
         store.close()
 
 
-def approve_agent_run(agent: str, task: str) -> None:
+def approve_agent_run(agent: str, task: str) -> Optional[str]:
     """Work mode: wait for one click that approves a whole unobserved agent run.
 
-    Returns only when this caller claimed the approved item (recorded ``done``
-    "run started"); otherwise raises :class:`WorkModeError`. A caller that
-    cannot wait, or stops waiting, expires the item: the run never starts later.
+    Returns the claimed item id (``None`` with work mode off); pass it to
+    ``agent_run_env(started=...)`` where the process starts, which records it.
+    Otherwise raises :class:`WorkModeError`. A caller that cannot wait, or stops
+    waiting, expires the item: the run never starts later.
     """
     if not work_mode():
-        return
+        return None
     store = ap.work_store()
     try:
         item = ap.queue(
@@ -312,10 +313,9 @@ def approve_agent_run(agent: str, task: str) -> None:
             finally:
                 _release()
         if approval is not None and approval.args is not None:
-            ap.record(store, item.id, "done", "run started")
-            return
+            return item.id
         for src in (ap.STATUS_PENDING, ap.STATUS_APPROVED):
-            ap.transition(store, item.id[2:], src, ap.STATUS_EXPIRED, work=True)
+            ap.transition(store, ap._raw(item.id), src, ap.STATUS_EXPIRED, work=True)
         now = ap.get(store, item.id)
         state = now.state if now else "missing"
     finally:
@@ -325,3 +325,15 @@ def approve_agent_run(agent: str, task: str) -> None:
         "It starts only while you wait for the click: approve it in the browser "
         "and start it again."
     )
+
+
+def agent_run_started(item_id: str) -> None:
+    """Record that a claimed agent run's process is starting (never retried).
+
+    A claimed run whose setup fails before this shows as ``unknown``.
+    """
+    store = ap.work_store()
+    try:
+        ap.record(store, item_id, "done", "run started")
+    finally:
+        store.close()

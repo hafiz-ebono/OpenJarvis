@@ -50,7 +50,8 @@ def listed(work_on):
     work_on.write_text(
         "[work]\nenabled = true\nreply_senders = "
         f'["slack:U1", "twilio:{LISTED}", "sendblue:{LISTED}", '
-        '"imessage:chat-1"]\n'
+        f'"imessage:{LISTED}", "telegram:42", "discord:42", '
+        f'"email:{LISTED}", "gmail:{LISTED}"]\n'
     )
     return work_on
 
@@ -80,6 +81,18 @@ def test_reply_senders_setting(work_on):
     work_on.write_text("[work]\nenabled = true\n")
     assert reply_senders() == frozenset()
     assert reply_allowed("slack", "U1") is False
+
+
+def test_sender_match_is_normalized_and_direct_only(work_on):
+    work_on.write_text('[work]\nenabled = true\nreply_senders = [" Slack:U1 "]\n')
+    assert reply_allowed("slack", "u1 ") is True
+    assert reply_allowed("slack", "U1", direct=False) is False
+
+
+def test_mail_never_gets_auto_replies(listed):
+    """A From header is not an authenticated sender (anyone can write it)."""
+    assert reply_allowed("email", LISTED) is False
+    assert reply_allowed("gmail", LISTED) is False
 
 
 # ---------------------------------------------------------------- bridge
@@ -135,19 +148,17 @@ def _fake_agent_cls(runs):
     return FakeAgent
 
 
-def test_slack_dm_and_imessage_handler_check_sender(listed, tmp_path, monkeypatch):
+def test_slack_dm_checks_sender_and_dm(listed, tmp_path, monkeypatch):
     import openjarvis.agents.deep_research as dr
     import openjarvis.core.config as core_config
     import openjarvis.engine.ollama as ollama
     import openjarvis.security as security
     import openjarvis.server.agent_manager_routes as amr
-    from openjarvis.channels import imessage_daemon, slack_daemon
+    from openjarvis.channels import slack_daemon
 
     runs: list[str] = []
     monkeypatch.setattr(dr, "DeepResearchAgent", _fake_agent_cls(runs))
     monkeypatch.setattr(amr, "_build_deep_research_tools", lambda **kw: [object()])
-
-    # Slack: capture the DM handler run_slack_daemon registers.
     captured = {}
 
     class App:
@@ -189,39 +200,66 @@ def test_slack_dm_and_imessage_handler_check_sender(listed, tmp_path, monkeypatc
 
     said: list[str] = []
     say = lambda text, thread_ts=None: said.append(text)  # noqa: E731
-    captured["dm"]({"text": "hi", "ts": "1", "user": "U2"}, say)
+    dm = captured["dm"]
+    dm({"text": "hi", "ts": "1", "user": "U2", "channel_type": "im"}, say)
+    dm({"text": "hi", "ts": "1", "user": "U1", "channel_type": "channel"}, say)
+    dm({"text": "hi", "ts": "1", "user": "U1", "channel_type": "mpim"}, say)
     assert said == [] and runs == []
-    captured["dm"]({"text": "hi", "ts": "1", "user": "U1"}, say)
+    dm({"text": "hi", "ts": "1", "user": "U1", "channel_type": "im"}, say)
     assert runs == ["hi"] and said
 
-    # iMessage: capture the handler the bind route gives the daemon.
-    runs.clear()
-    got = threading.Event()
-    handlers = {}
 
-    def fake_run_daemon(**kw):
-        handlers["h"] = kw["handler"]
-        got.set()
+def _chat_db(path, rows):
+    """A minimal Messages chat.db: rows of (chat identifier, sender handle)."""
+    import sqlite3
 
-    monkeypatch.setattr(imessage_daemon, "is_running", lambda: False)
-    monkeypatch.setattr(imessage_daemon, "run_daemon", fake_run_daemon)
-    manager = MagicMock()
-    manager.get_agent.return_value = {"id": "a"}
-    manager.bind_channel.return_value = {"id": "b"}
-    app = FastAPI()
-    app.include_router(amr.create_agent_manager_router(manager)[0])
-    app.state.engine = object()
-    client = TestClient(app)
-    for chat, expected in (("chat-2", ""), ("chat-1", "ok")):
-        got.clear()
-        r = client.post(
-            "/v1/managed-agents/a/channels",
-            json={"channel_type": "imessage", "config": {"identifier": chat}},
+    conn = sqlite3.connect(path)
+    conn.executescript(
+        "CREATE TABLE message (ROWID INTEGER PRIMARY KEY, text TEXT, date INT, "
+        "is_from_me INT, handle_id INT);"
+        "CREATE TABLE handle (ROWID INTEGER PRIMARY KEY, id TEXT);"
+        "CREATE TABLE chat (ROWID INTEGER PRIMARY KEY, chat_identifier TEXT);"
+        "CREATE TABLE chat_message_join (chat_id INT, message_id INT);"
+    )
+    for i, (chat, sender) in enumerate(rows, 1):
+        conn.execute("INSERT INTO handle VALUES (?, ?)", (i, sender))
+        conn.execute("INSERT INTO chat VALUES (?, ?)", (i, chat))
+        conn.execute("INSERT INTO message VALUES (?, ?, 0, 0, ?)", (i, f"m{i}", i))
+        conn.execute("INSERT INTO chat_message_join VALUES (?, ?)", (i, i))
+    conn.commit()
+    conn.close()
+
+
+def test_imessage_daemon_answers_only_the_listed_contact(listed, tmp_path, monkeypatch):
+    from openjarvis.channels import imessage_daemon
+
+    db = str(tmp_path / "chat.db")
+    _chat_db(
+        db,
+        [
+            (LISTED, LISTED),  # 1:1 with the listed contact: answered
+            (LISTED, UNLISTED),  # someone else in that chat
+            ("chat-group", LISTED),  # a group chat
+            (UNLISTED, UNLISTED),  # an unlisted contact
+        ],
+    )
+    monkeypatch.setattr(imessage_daemon, "_get_max_rowid", lambda db_path: 0)
+    monkeypatch.setattr(imessage_daemon.signal, "signal", lambda *a: None)
+    monkeypatch.setattr(imessage_daemon, "_PID_FILE", str(tmp_path / "im.pid"))
+    sent: list[str] = []
+    monkeypatch.setattr(
+        imessage_daemon, "send_imessage", lambda chat, text: sent.append(chat)
+    )
+    seen: list[str] = []
+    for chat in (LISTED, "chat-group", UNLISTED):
+        imessage_daemon.run_daemon(
+            chat_identifier=chat,
+            db_path=db,
+            handler=lambda text: seen.append(text) or "ok",
+            poll_interval=0,
+            max_iterations=1,
         )
-        assert r.status_code == 200
-        assert got.wait(5)
-        assert handlers["h"]("hi") == expected
-    assert runs == ["hi"]
+    assert seen == ["m1"] and sent == [LISTED]
 
 
 def test_system_and_channel_agent_check_sender(listed):
@@ -241,21 +279,32 @@ def test_system_and_channel_agent_check_sender(listed):
     runs: list[str] = []
     agent = ChannelAgent(channel, _fake_agent_cls(runs)())
     on_system, on_agent = handlers
-
-    def msg(sender):
-        return ChannelMessage("slack", sender, "hi", conversation_id="c")
-
-    on_system(msg("U2"))
-    on_agent(msg("U2"))
+    refused = [
+        ChannelMessage("slack", "U2", "hi", conversation_id="D1"),  # unlisted
+        ChannelMessage("slack", "U1", "hi", conversation_id="C1"),  # a channel
+        ChannelMessage("slack", "U1", "hi", conversation_id="G1"),  # a group
+        ChannelMessage("telegram", "42", "hi", conversation_id="-100"),  # group
+        ChannelMessage("discord", "42", "hi", conversation_id="42"),  # no DM mark
+        ChannelMessage("email", LISTED, "hi", conversation_id=LISTED),  # mail
+    ]
+    for m in refused:
+        on_system(m)
+        on_agent(m)
     agent.shutdown()  # waits for anything submitted
     system.ask.assert_not_called()
     assert runs == [] and channel.send.call_count == 0
-    on_system(msg("U1"))
+
     agent = ChannelAgent(channel, _fake_agent_cls(runs)())
-    handlers[-1](msg("U1"))
+    answered = [
+        ChannelMessage("slack", "U1", "hi", conversation_id="D1"),
+        ChannelMessage("telegram", "42", "hi", conversation_id="42"),
+    ]
+    for m in answered:
+        on_system(m)
+        handlers[-1](m)
     agent.shutdown()
-    system.ask.assert_called_once()
-    assert runs == ["hi"] and channel.send.call_count == 2
+    assert system.ask.call_count == 2
+    assert runs == ["hi", "hi"] and channel.send.call_count == 4
 
 
 # ---------------------------------------------------------------- webhooks
@@ -347,36 +396,63 @@ def test_twilio_and_sendblue_send_no_ack_to_unlisted(listed, monkeypatch, sync_t
 
 
 # Functions that run an agent for an inbound sender -> the function whose source
-# must call reply_allowed( (None: itself; else the only entry that reaches it).
+# must call a reply check (None: itself; else the only way in, e.g. the daemon
+# loop that calls the handler, or ChannelBridge.handle_incoming).
+_BRIDGE = "server/channel_bridge.py::ChannelBridge.handle_incoming"
+_IMESSAGE = "channels/imessage_daemon.py::run_daemon"
+_WEBHOOKS = "server/webhook_routes.py::create_webhook_router."
 REPLY_PATHS = {
-    "server/channel_bridge.py::_handle_chat": "server/channel_bridge.py::"
-    "handle_incoming",
-    "channels/slack_daemon.py::handle_dm": None,
-    "server/agent_manager_routes.py::handler": None,
-    "server/webhook_routes.py::_handle_twilio": None,
-    "server/webhook_routes.py::_handle_and_reply": None,
-    "system/core.py::_on_channel_message": None,
-    "agents/channel_agent.py::_process_message": "agents/channel_agent.py::"
-    "_handle_message",
+    "server/channel_bridge.py::ChannelBridge._handle_chat": _BRIDGE,
+    _WEBHOOKS + "bluebubbles_incoming": _BRIDGE,
+    _WEBHOOKS + "whatsapp_incoming": _BRIDGE,
+    _WEBHOOKS + "twilio_incoming._handle_twilio": None,
+    _WEBHOOKS + "sendblue_incoming._handle_and_reply": None,
+    "channels/slack_daemon.py::run_slack_daemon.handle_dm": None,
+    "server/agent_manager_routes.py::create_agent_manager_router.bind_channel."
+    "handler": _IMESSAGE,
+    "cli/channels_cmd.py::imessage_start.handler": _IMESSAGE,
+    "system/core.py::JarvisSystem.wire_channel._on_channel_message": None,
+    "agents/channel_agent.py::ChannelAgent._process_message": (
+        "agents/channel_agent.py::ChannelAgent._handle_message"
+    ),
 }
-# Calls that answer the signed-in user (API routes, chat), not an inbound sender.
+# Calls that answer the person at this machine or the signed-in API user.
 NOT_INBOUND = {
-    "server/agent_manager_routes.py::_run": "thread helper (contextvars run)",
-    "server/agent_manager_routes.py::_run_agent": "managed-agent chat route",
+    "server/agent_manager_routes.py::_start_managed_worker._run": "thread helper",
+    "server/agent_manager_routes.py::_stream_managed_agent."
+    "generate_deep_research._run_agent": "managed-agent chat route",
     "server/daemon.py::run_server": "uvicorn server.run",
     "server/digest_routes.py::_generate_digest_sync": "digest API route",
-    "server/research_router.py::_run": "research API route",
+    "server/research_router.py::_stream_research._run": "research API route",
     "server/routes.py::_handle_agent": "chat API",
-    "server/stream_bridge.py::_run_agent": "chat API stream",
-    "system/core.py::ask": "JarvisSystem.ask itself",
+    "server/stream_bridge.py::AgentStreamBridge._run_agent": "chat API stream",
+    "system/core.py::JarvisSystem.ask": "JarvisSystem.ask itself",
+    "cli/ask.py::_run_agent": "jarvis ask",
+    "cli/ask.py::_run_research": "jarvis ask",
+    "cli/chat_cmd.py::chat": "jarvis chat",
+    "cli/compose_cmd.py::compose_run": "jarvis compose",
+    "cli/dashboard.py::DashboardApp.run": "terminal dashboard",
+    "cli/dashboard.py::launch_dashboard": "terminal dashboard",
+    "cli/deep_research_setup_cmd.py::_launch_chat": "terminal chat",
+    "cli/digest_cmd.py::digest": "jarvis digest",
+    "cli/optimize_cmd.py::optimize_run": "jarvis optimize",
+    "cli/quickstart_cmd.py::_test_query": "jarvis quickstart",
+    "cli/scheduler_cmd.py::scheduler_run_task": "jarvis scheduler",
+    "cli/work_cmd.py::run_loop": "jarvis work",
 }
+_CHECKS = ("reply_allowed(", "message_reply_allowed(", "imessage_reply_allowed(")
 
 
 def _functions():
-    """``file::function`` -> source, over the scanned files."""
+    """Qualified ``file::Outer.inner`` -> source, and those naming an agent entry.
+
+    A hit is any ``.run`` / ``.ask`` / ``.handle_incoming`` attribute, called or
+    passed on (``to_thread(bridge.handle_incoming, ...)``).
+    """
     files = [
         *sorted(SRC.glob("server/**/*.py")),
         *sorted(SRC.glob("channels/**/*.py")),
+        *sorted(SRC.glob("cli/**/*.py")),
         SRC / "system/core.py",
         SRC / "agents/channel_agent.py",
     ]
@@ -385,25 +461,27 @@ def _functions():
         text = f.read_text()
         rel = f.relative_to(SRC).as_posix()
 
-        def walk(node, fn):
+        def walk(node, qual):
             for ch in ast.iter_child_nodes(node):
-                if isinstance(ch, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                    funcs[f"{rel}::{ch.name}"] = ast.get_source_segment(text, ch)
-                    walk(ch, ch.name)
+                if isinstance(
+                    ch, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
+                ):
+                    name = f"{qual}.{ch.name}" if qual else ch.name
+                    funcs[f"{rel}::{name}"] = ast.get_source_segment(text, ch)
+                    walk(ch, name)
                     continue
                 if (
-                    isinstance(ch, ast.Call)
-                    and isinstance(ch.func, ast.Attribute)
-                    and ch.func.attr in ("run", "ask", "handle_incoming")
+                    isinstance(ch, ast.Attribute)
+                    and ch.attr in ("run", "ask", "handle_incoming")
                     and not (
-                        isinstance(ch.func.value, ast.Name)
-                        and ch.func.value.id in ("subprocess", "asyncio")
+                        isinstance(ch.value, ast.Name)
+                        and ch.value.id in ("subprocess", "asyncio")
                     )
                 ):
-                    hits.add(f"{rel}::{fn}")
-                walk(ch, fn)
+                    hits.add(f"{rel}::{qual or '<module>'}")
+                walk(ch, qual)
 
-        walk(ast.parse(text), "<module>")
+        walk(ast.parse(text), "")
     return funcs, hits
 
 
@@ -413,7 +491,7 @@ def test_every_agent_reply_path_checks_sender():
     assert not unclassified, f"classify in REPLY_PATHS or NOT_INBOUND: {unclassified}"
     for path, checker in REPLY_PATHS.items():
         assert path in hits, f"{path} no longer runs an agent; update the list"
-        assert "reply_allowed(" in funcs[checker or path], checker or path
+        assert any(c in funcs[checker or path] for c in _CHECKS), checker or path
 
 
 # ---------------------------------------------------------------- claude_code
@@ -501,6 +579,35 @@ def test_claude_code_run_gets_no_access_key(work_on, monkeypatch, tmp_path):
     env = kw["env"]
     assert "OPENJARVIS_API_KEY" not in env and "SOME_COPY" not in env
     assert env["ANTHROPIC_API_KEY"] == "anthropic-test"
+
+
+def test_claude_code_setup_failure_is_not_recorded_as_started(
+    work_on, monkeypatch, tmp_path
+):
+    agent, calls = _claude_code(monkeypatch, tmp_path)
+
+    def broken():
+        raise RuntimeError("no node")
+
+    monkeypatch.setattr(agent, "_ensure_runner", broken)
+    out = _run_waiting(agent)
+    assert "result" not in out and "error" not in out  # RuntimeError escaped
+    [item] = _items()
+    assert item.state == "running" and calls == []
+
+
+def test_runner_install_gets_no_access_key(work_on, monkeypatch, tmp_path):
+    import openjarvis.agents.claude_code as cc
+
+    monkeypatch.setenv("OPENJARVIS_API_KEY", "access-key-test")
+    monkeypatch.setattr(cc.shutil, "which", lambda name: f"/bin/{name}")
+    calls: list[dict] = []
+    monkeypatch.setattr(
+        cc.subprocess, "run", lambda argv, **kw: calls.append((argv, kw))
+    )
+    cc.ClaudeCodeAgent(MagicMock(), "claude-test")._ensure_runner()
+    [kw] = [kw for argv, kw in calls if argv[0] == "/bin/npm"]
+    assert "OPENJARVIS_API_KEY" not in kw["env"]
 
 
 def test_runner_never_starts_agent_runs(work_on, monkeypatch, tmp_path):

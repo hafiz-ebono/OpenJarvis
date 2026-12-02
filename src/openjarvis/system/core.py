@@ -17,7 +17,7 @@ from openjarvis.system.bundles import (
     SecurityContext,
 )
 from openjarvis.tools._stubs import BaseTool, ToolExecutor
-from openjarvis.work.policy import reply_allowed
+from openjarvis.work.policy import message_reply_allowed
 
 if TYPE_CHECKING:
     from openjarvis.agents._stubs import BaseAgent
@@ -220,7 +220,7 @@ class JarvisSystem:
         _system = self  # capture for closure
 
         def _on_channel_message(cm) -> None:
-            if not reply_allowed(cm.channel, cm.sender):
+            if not message_reply_allowed(cm):
                 return
             session_key = f"{cm.channel}:{cm.conversation_id}"
             session = _system.session_store.get_or_create(

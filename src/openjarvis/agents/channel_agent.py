@@ -13,7 +13,7 @@ from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Optional
 
 from openjarvis.channels._stubs import BaseChannel, ChannelMessage
-from openjarvis.work.policy import reply_allowed
+from openjarvis.work.policy import message_reply_allowed
 
 # ---------------------------------------------------------------------------
 # Query classifier
@@ -98,7 +98,7 @@ class ChannelAgent:
 
     def _handle_message(self, msg: ChannelMessage) -> Optional[str]:
         """Submit *msg* to the background pool and return ``None`` immediately."""
-        if not reply_allowed(msg.channel, msg.sender):
+        if not message_reply_allowed(msg):
             return None
         self._pool.submit(self._process_message, msg)
         return None

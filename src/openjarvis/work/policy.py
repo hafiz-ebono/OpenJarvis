@@ -571,27 +571,78 @@ def reply_senders(config: Any = None) -> frozenset[str]:
     return frozenset(_work_section(config).get("reply_senders", []))
 
 
-def reply_allowed(channel: str, sender: str, config: Any = None) -> bool:
-    """Whether an inbound message may get any reply or agent run (off: always)."""
+# Mail senders are only a From header, which anyone can write; replies go to an
+# address the message chose. Work mode never auto-replies on these.
+_UNAUTHENTICATED_SENDER = frozenset({"email", "gmail"})
+
+
+def _sender_key(value: str) -> str:
+    return str(value).strip().casefold()
+
+
+def reply_allowed(
+    channel: str, sender: str, config: Any = None, *, direct: bool = True
+) -> bool:
+    """Whether an inbound message may get any reply or agent run (off: always).
+
+    Work mode: only a listed sender, in a direct (1:1) conversation, on a
+    channel that authenticates its senders.
+    """
     section = _work_section(config)
     if not section.get("enabled", False):
         return True
-    if f"{channel}:{sender}" in section.get("reply_senders", []):
+    listed = {_sender_key(x) for x in section.get("reply_senders", [])}
+    if (
+        direct
+        and channel not in _UNAUTHENTICATED_SENDER
+        and _sender_key(f"{channel}:{sender}") in listed
+    ):
         return True
-    digest = hashlib.sha256(str(sender).encode()).hexdigest()[:8]
+    digest = hashlib.sha256(_sender_key(sender).encode()).hexdigest()[:8]
     logger.warning(
-        "Work mode: ignored a message on %s from an unlisted sender (%s)",
+        "Work mode: ignored a message on %s from sender %s (unlisted, not a "
+        "direct chat, or a channel without authenticated senders)",
         channel,
         digest,
     )
     return False
 
 
-def agent_run_env() -> Optional[dict[str, str]]:
+def _direct_chat(cm: Any) -> bool:
+    """Whether a channel message is from a 1:1 conversation, by what the channel
+    provides. Unknown channels (Discord carries no DM marker) count as not."""
+    channel, conv, sender = cm.channel, cm.conversation_id or "", cm.sender or ""
+    if channel in ("twilio", "sendblue"):  # SMS / iMessage numbers: always 1:1
+        return True
+    if channel == "slack":  # D... = direct message; C/G = channels, groups
+        return conv.startswith("D")
+    if channel == "telegram":  # a private chat's id is the user's id
+        return bool(conv) and conv == sender
+    if channel == "whatsapp_baileys":  # groups end in @g.us
+        return conv.endswith("@s.whatsapp.net")
+    return False
+
+
+def message_reply_allowed(cm: Any) -> bool:
+    """``reply_allowed`` for a ``ChannelMessage`` (direct chats only)."""
+    if not work_mode():
+        return True
+    return reply_allowed(cm.channel, cm.sender, direct=_direct_chat(cm))
+
+
+def imessage_reply_allowed(chat_identifier: str, sender: str) -> bool:
+    """iMessage daemon: only the chat's own contact (1:1), and only if listed."""
+    direct = bool(sender) and _sender_key(sender) == _sender_key(chat_identifier)
+    return reply_allowed("imessage", sender, direct=direct)
+
+
+def agent_run_env(started: Optional[str] = None) -> Optional[dict[str, str]]:
     """Work mode: the environment for an approved agent run, without access keys.
 
     Drops ``OPENJARVIS_API_KEY`` and any variable holding the ``[server.auth]
-    api_key`` that ``serve`` reads. Work mode off: ``None`` (inherit).
+    api_key`` that ``serve`` reads. ``started``: the approved run's item id,
+    recorded as started now (the process is about to start). Work mode off:
+    ``None`` (inherit).
     """
     if not work_mode():
         return None
@@ -604,8 +655,13 @@ def agent_run_env() -> Optional[dict[str, str]]:
     except (OSError, ValueError) as exc:
         raise WorkModeError(f"Cannot read {path}: {exc}") from exc
     key = _table(_table(data, "server"), "auth").get("api_key")
-    return {
+    env = {
         k: v
         for k, v in os.environ.items()
         if k != "OPENJARVIS_API_KEY" and not (key and v == key)
     }
+    if started:
+        from openjarvis.work.gate import agent_run_started  # gate imports us
+
+        agent_run_started(started)
+    return env
