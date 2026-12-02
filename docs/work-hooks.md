@@ -137,6 +137,13 @@ of them work-mode hooks.
 | `tools/git_tool.py` | `GitStatusTool.execute`, `GitDiffTool.execute`, `GitLogTool.execute` | `rust_git` (work mode skips the Rust git path, which runs plain git, for the hardened one above) | `test_git_hardening.py::test_work_mode_git_reads_start_no_repo_program` |
 | `tools/git_tool.py` | `GitStatusTool.execute`, `GitDiffTool.execute` | re-raise `WorkModeError` (not a tool error) | `test_git_hardening.py::test_unreadable_setting_is_not_turned_into_a_tool_error` |
 
+
+Not hooked: `workflow/engine.py` (`_execute_node` for every node type, and the
+parallel stage) turns a `WorkModeError` into a failed step; the workflow then
+stops, with no fallback. If an approved call's outcome is lost (the process
+exits mid-run, or the tool runner is already shut down), the card reads
+`unknown` once its timeout plus 60 s has passed; it is never run again.
+
 ## Secrets and proactive approvals
 
 | File | Function | What it calls | Covering test |
@@ -145,12 +152,6 @@ of them work-mode hooks.
 | `tools/proactive_tools.py` | `ExecutePendingActionsTool.execute` | `refuse_all_pending` (work mode: an empty `action_ids` runs nothing) | `test_secrets.py::test_execute_pending_needs_ids_in_work_mode` |
 | `tools/proactive_tools.py` | `parse_approval_response` | `work_mode` (typed approvals do nothing in work mode) | `test_secrets.py::test_typed_parser_is_inert_in_work_mode` |
 | `agents/proactive_agent.py` | `ProactiveAgent.run`, routing | `auto_approve_allowed` (work mode: no trivial-tier or `always_approve` auto-approval; `always_deny` still skips) | `test_secrets.py::test_proactive_trivial_tier_not_auto_approved_in_work_mode`, `test_secrets.py::test_always_rule_ignored_in_work_mode` |
-
-Not hooked: `workflow/engine.py` (`_execute_node` for every node type, and the
-parallel stage) turns a `WorkModeError` into a failed step; the workflow then
-stops, with no fallback. If an approved call's outcome is lost (the process
-exits mid-run, or the tool runner is already shut down), the card reads
-`unknown` once its timeout plus 60 s has passed; it is never run again.
 
 ## Updating from upstream
 
