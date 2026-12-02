@@ -105,6 +105,15 @@ KNOWN_GATED = frozenset(
     }
 )
 
+# An agent's own "may I run" check (security/runtime.authorize_secured_operation):
+# its execute() only returns "authorized", so it does nothing to gate. The run it
+# guards is gated separately (approve_agent_run, or each tool call). Other
+# operation names guard a real action that follows, so they stay gated.
+FREE_OPERATIONS: dict[str, str] = {
+    "agent_run": "openjarvis.security.runtime:"
+    "authorize_secured_operation.<locals>._OperationGate",
+}
+
 # Builtins that can be rebuilt from the registry with no live state.
 STATELESS_BUILTINS = frozenset({"save_mail_draft"})
 
@@ -128,6 +137,8 @@ def is_free(tool: BaseTool, *, user_present: bool) -> bool:
         return prov == f"mcp:{TRELLO_SERVER}:{name}" and name in TRELLO_READ_TOOLS
     if name in FREE_WHEN_USER_PRESENT:
         return user_present and prov == _MEMORY_STORE
+    if FREE_OPERATIONS.get(name) == prov:
+        return True
     return FREE_BUILTINS.get(name) == prov
 
 

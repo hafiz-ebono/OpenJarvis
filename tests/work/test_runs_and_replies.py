@@ -51,7 +51,7 @@ def listed(work_on):
         "[work]\nenabled = true\nreply_senders = "
         f'["slack:U1", "twilio:{LISTED}", "sendblue:{LISTED}", '
         f'"imessage:{LISTED}", "telegram:42", "discord:42", '
-        f'"email:{LISTED}", "gmail:{LISTED}"]\n'
+        f'"email:{LISTED}", "gmail:{LISTED}", "bluebubbles:{LISTED}"]\n'
     )
     return work_on
 
@@ -392,6 +392,25 @@ def test_twilio_and_sendblue_send_no_ack_to_unlisted(listed, monkeypatch, sync_t
     assert calls == [LISTED, LISTED]
 
 
+def test_bluebubbles_group_chat_runs_nothing(listed, monkeypatch, sync_threads):
+    from openjarvis.server.webhook_routes import create_webhook_router
+
+    bridge = MagicMock()
+    app = FastAPI()
+    app.include_router(create_webhook_router(bridge=bridge, bluebubbles_password="pw"))
+    client = TestClient(app, headers={"Authorization": "pw"})
+
+    def post(sender, guid):
+        data = {"handle": {"address": sender}, "text": "hi", "chats": [{"guid": guid}]}
+        client.post("/webhooks/bluebubbles", json={"type": "new-message", "data": data})
+
+    post(LISTED, "iMessage;+;chat-group")  # a group chat
+    post(UNLISTED, f"iMessage;-;{UNLISTED}")
+    post(LISTED, f"iMessage;-;{LISTED}")  # its run proves the others went first
+    _wait_for(lambda: bridge.handle_incoming.called)
+    assert [c.args[0] for c in bridge.handle_incoming.call_args_list] == [LISTED]
+
+
 # ---------------------------------------------------------------- every path
 
 
@@ -523,9 +542,11 @@ def _items():
 
 
 def _run_waiting(agent, approve=True):
-    out = {}
+    out = {"queued": []}
 
     def on_queued(item):
+        out["queued"].append(item.tool)
+
         def later():
             time.sleep(0.2)
             _store_do(lambda s: ap.decide(s, item.id, approve))
@@ -557,6 +578,7 @@ def test_claude_code_run_needs_a_click(work_on, monkeypatch, tmp_path):
     out = _run_waiting(agent, approve=True)
     assert out["result"].content == "done"
     assert len(calls) == 1
+    assert out["queued"] == ["claude_code"]  # exactly one click
     done = [i for i in _items() if i.state == "done"]
     assert len(done) == 1 and done[0].detail == "run started"
     assert done[0].description.endswith(ap.UNOBSERVED_NOTE)
@@ -634,10 +656,33 @@ def test_runner_never_starts_agent_runs(work_on, monkeypatch, tmp_path):
 # ---------------------------------------------------------------- rlm, others
 
 
+def _work_items():
+    return _store_do(
+        lambda s: s._conn.execute(
+            "SELECT action_type FROM pending_actions WHERE tier = 'work'"
+        ).fetchall()
+    )
+
+
+def test_agent_run_check_is_free_other_operations_gated(work_on):
+    """The agents' own "may I run" check only returns "authorized": free."""
+    from openjarvis.security.runtime import authorize_secured_operation
+
+    ok = authorize_secured_operation("agent_run", ["code:execute"], agent_id="t")
+    assert ok.success and ok.content == "authorized"
+    assert _work_items() == []
+    guarded = authorize_secured_operation(
+        "toolorchestra_worker", ["code:execute"], agent_id="t"
+    )
+    assert guarded.content.startswith("Queued for approval as w-")
+
+
 def test_rlm_has_no_run_gate(work_on):
     from openjarvis.agents.rlm import RLMAgent, _RLMReplTool
 
     assert "approve_agent_run" not in inspect.getsource(RLMAgent.run)
+    assert RLMAgent(MagicMock(), "claude-test")._execution_denied_result() is None
+    assert _work_items() == []  # the run itself needs no click
     repl = MagicMock()
     ex = ToolExecutor([_RLMReplTool(repl)])
     res = ex.execute(

@@ -636,6 +636,22 @@ def imessage_reply_allowed(chat_identifier: str, sender: str) -> bool:
     return reply_allowed("imessage", sender, direct=direct)
 
 
+def bluebubbles_reply_allowed(data: Any) -> bool:
+    """BlueBubbles webhook ``data``: a listed sender in a 1:1 chat only.
+
+    A 1:1 chat's guid is ``<service>;-;<handle>``; groups use ``;+;``.
+    """
+    if not work_mode():
+        return True
+    data = data if isinstance(data, dict) else {}
+    handle = data.get("handle") if isinstance(data.get("handle"), dict) else {}
+    chats = data.get("chats")
+    chat = chats[0] if isinstance(chats, list) and len(chats) == 1 else None
+    guid = chat.get("guid") if isinstance(chat, dict) else None
+    direct = isinstance(guid, str) and ";-;" in guid
+    return reply_allowed("bluebubbles", handle.get("address", ""), direct=direct)
+
+
 def agent_run_env(started: Optional[str] = None) -> Optional[dict[str, str]]:
     """Work mode: the environment for an approved agent run, without access keys.
 

@@ -163,6 +163,13 @@ are ignored and logged with a short hash. Residual risk: an SMS sender
 as far as the phone network is. Any tool action a reply triggers still goes
 through the approval gate.
 
+An agent's own "may I run" check (`security/runtime.py`
+`authorize_secured_operation`, operation `agent_run`) is free in work mode
+(`work/free_list.py` `FREE_OPERATIONS`, exact class): it only returns
+"authorized". So a claude_code run needs exactly one click and an rlm run none
+(each REPL step and tool call is still gated). Other operation names guard a
+real action and stay gated (`test_runs_and_replies.py::test_agent_run_check_is_free_other_operations_gated`).
+
 | File | Function | What it calls | Covering test |
 |---|---|---|---|
 | `agents/claude_code.py` | `ClaudeCodeAgent.run`, first line | `work.gate.approve_agent_run` (one click approves the whole unobserved run; it starts only in the waiting caller) | `test_runs_and_replies.py::test_claude_code_run_needs_a_click` |
@@ -173,6 +180,7 @@ through the approval gate.
 | `channels/imessage_daemon.py` | `poll_new_messages` | selects the sender (`handle.id`) of each message | `test_runs_and_replies.py::test_imessage_daemon_answers_only_the_listed_contact` |
 | `channels/imessage_daemon.py` | `run_daemon` | `imessage_reply_allowed` (sender is the chat's own contact and listed; covers the server bind route and `jarvis channels imessage-start`) | `test_runs_and_replies.py::test_imessage_daemon_answers_only_the_listed_contact` |
 | `server/webhook_routes.py` | `_handle_twilio`, first line | `reply_allowed` (before the ack and the direct agent fallback) | `test_runs_and_replies.py::test_twilio_and_sendblue_send_no_ack_to_unlisted` |
+| `server/webhook_routes.py` | `bluebubbles_incoming` | `bluebubbles_reply_allowed` (1:1 chats only, by chat guid; before the agent runs) | `test_runs_and_replies.py::test_bluebubbles_group_chat_runs_nothing` |
 | `server/webhook_routes.py` | `_handle_and_reply` (SendBlue) | `reply_allowed` (before the acks) | `test_runs_and_replies.py::test_twilio_and_sendblue_send_no_ack_to_unlisted` |
 | `system/core.py` | `JarvisSystem.wire_channel`, `_on_channel_message` | `message_reply_allowed` (direct chats only: Slack `D…`, Telegram private chats, WhatsApp 1:1; Discord and unknown channels refused) | `test_runs_and_replies.py::test_system_and_channel_agent_check_sender` |
 | `agents/channel_agent.py` | `ChannelAgent._handle_message` | `message_reply_allowed` (before the background run) | `test_runs_and_replies.py::test_system_and_channel_agent_check_sender` |

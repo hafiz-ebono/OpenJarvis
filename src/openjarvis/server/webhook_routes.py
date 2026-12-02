@@ -12,7 +12,7 @@ from typing import Any
 from fastapi import APIRouter, Request, Response
 from starlette.responses import PlainTextResponse
 
-from openjarvis.work.policy import reply_allowed
+from openjarvis.work.policy import bluebubbles_reply_allowed, reply_allowed
 
 logger = logging.getLogger(__name__)
 
@@ -288,6 +288,8 @@ def create_webhook_router(
         handle = data.get("handle", {})
         sender = handle.get("address", "")
         text = data.get("text", "")
+        if not bluebubbles_reply_allowed(data):
+            return Response("OK", status_code=200)
 
         task = asyncio.create_task(
             asyncio.to_thread(
