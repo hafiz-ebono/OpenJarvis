@@ -19,6 +19,7 @@ Safety rules (see docs/work-assistant.md, "Using it"):
 from __future__ import annotations
 
 import re
+import sys
 import unicodedata
 from contextlib import nullcontext
 from typing import Any, Callable, Optional
@@ -305,7 +306,8 @@ def work(ctx: click.Context) -> None:
 
     Commands during chat: /pending (items waiting for approval), /quit.
     """
-    load_work_env()  # ~/.openjarvis/env, unset names only (also for `status`)
+    if ctx.invoked_subcommand != "setup":  # setup fixes a loose env before reading
+        load_work_env()  # ~/.openjarvis/env, unset names only (also for `status`)
     if ctx.invoked_subcommand is not None:
         return
     config = load_config()
@@ -330,6 +332,16 @@ def work(ctx: click.Context) -> None:
 def status(repos: tuple[str, ...], hours: int) -> None:
     """Print the daily work status (read-only tools only)."""
     click.echo(run_status(load_config(), window_hours=hours, repos=repos))
+
+
+@work.command()
+@click.option("--yes", is_flag=True, help="Apply config changes without asking.")
+@click.option("--new-access-key", is_flag=True, help="Make a new browser access key.")
+def setup(yes: bool, new_access_key: bool) -> None:
+    """Answer a few questions; writes the env file and config (owner-only)."""
+    from openjarvis.work import setup as work_setup
+
+    sys.exit(work_setup.run_setup(yes=yes, new_access_key=new_access_key))
 
 
 __all__ = ["agent_tools", "run_loop", "work"]
