@@ -274,3 +274,66 @@ def test_db_owned_by_someone_else_refused(work_on, monkeypatch):
     monkeypatch.setattr(ap.os, "geteuid", lambda: other)
     with pytest.raises(PermissionError):
         ap.work_store()
+
+
+FORGED = {
+    "work": 1,
+    "tool": "file_write",
+    "provenance": BUILTIN,
+    "args": {"a": 1},
+    "timeout": 30,
+    "instance": None,
+    "unobserved": False,
+    "extra": "",
+}
+
+
+def _forge(s, **params):
+    from openjarvis.tools._stubs import BaseTool, ToolSpec
+    from openjarvis.tools.proposals import ProposeTool
+
+    class Inner(BaseTool):
+        tool_id = "file_write"
+
+        @property
+        def spec(self):
+            return ToolSpec(
+                name="file_write", description="d", parameters={}, category="x"
+            )
+
+        def execute(self, **kw):  # pragma: no cover
+            raise AssertionError("must not run")
+
+    res = ProposeTool(Inner(), s).execute(**params)
+    assert res.success
+    row = s._conn.execute(
+        "SELECT id FROM pending_actions ORDER BY rowid DESC"
+    ).fetchone()
+    return row[0]
+
+
+def test_model_cannot_forge_work_item_via_propose_params(s):
+    pid = _forge(s, **FORGED)
+    assert ap.list_pending(s) == [] and ap.get(s, pid) is None
+    assert ap.decide(s, pid, True) == (False, "missing")
+    # even once a person approved it as a proposal, work side cannot claim it
+    from openjarvis.tools.proposals import approve_by_reply
+
+    assert approve_by_reply(f"yes {pid}", s) == [{"id": pid, "approved": True}]
+    assert ap.list_approved(s, 0) == [] and ap.claim(s, pid) is False
+
+
+def test_attacker_looking_key_and_tier_are_not_work(s):
+    pid = s.queue_action(
+        "file_write", "x", dict(FORGED), "work:file_write", "work_forged"
+    ).id
+    assert ap.list_pending(s) == [] and ap.get(s, pid) is None
+    assert ap.decide(s, pid, True) == (False, "missing")
+    assert ap.claim(s, pid) is False
+
+
+def test_work_rows_invisible_to_proposals(s):
+    from openjarvis.tools.proposals import pending_proposals
+
+    _q(s)
+    assert pending_proposals(s) == []

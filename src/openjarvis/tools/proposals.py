@@ -122,7 +122,7 @@ def wrap_write_tools(
 def pending_proposals(store: ApprovalStore) -> list[PendingAction]:
     """Unexpired pending proposals, straight from the store."""
     expire(store)
-    return [a for a in store.list_pending() if not a.payload.get("work")]
+    return [a for a in store.list_pending() if a.tier != "work"]
 
 
 def format_pending(store: ApprovalStore) -> str:
@@ -167,7 +167,7 @@ def approve_by_reply(text: str, store: ApprovalStore) -> list[dict]:
     for action_id, votes in decisions.items():
         if len(votes) > 1:
             found = store.get_action(action_id)
-            if found is not None and not found.payload.get("work"):
+            if found is not None and found.tier != "work":
                 processed.append({"id": action_id, "ignored": "conflicting"})
             continue
         (approved,) = votes
@@ -192,7 +192,7 @@ def run_approved(
     expire(store)
     results: list[ToolResult] = []
     for action in store.list_approved():
-        if action.payload.get("work"):
+        if action.tier == "work":
             continue  # work items are claimed only by work.approvals
         tool = write_tools.get(action.action_type)
         if tool is None:

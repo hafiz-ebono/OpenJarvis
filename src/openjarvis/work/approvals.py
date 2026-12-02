@@ -23,7 +23,6 @@ from openjarvis.tools.approval_store import (
     STATUS_EXECUTED,
     STATUS_EXPIRED,
     STATUS_PENDING,
-    TIER_HIGH,
     ApprovalStore,
     PendingAction,
 )
@@ -59,9 +58,12 @@ def _write(store: ApprovalStore, sql: str, args: tuple) -> Optional[int]:
             return None
 
 
-# Rows written by this module carry payload {"work": 1}; old proposals never do.
+# Work rows have tier "work", written only by queue(); ProposeTool always writes
+# tier "high" and never copies a model-supplied value into tier, so the marker
+# cannot be forged from tool-call parameters.
+WORK_TIER = "work"
 # Each side only touches its own rows (``work`` selects which).
-_IS_WORK = "COALESCE(json_extract(payload, '$.work'), 0) = ?"
+_IS_WORK = "(tier = 'work') = ?"
 
 
 def transition(
@@ -163,7 +165,7 @@ def _item(store: ApprovalStore, a: PendingAction) -> WorkItem:
 
 
 def _is_work(a: Optional[PendingAction]) -> bool:
-    return a is not None and a.payload.get("work") == 1
+    return a is not None and a.tier == WORK_TIER
 
 
 def get(store: ApprovalStore, item_id: str) -> Optional[WorkItem]:
@@ -225,9 +227,8 @@ def queue(
         "args": args,
         "timeout": timeout,
         "instance": instance,
-        "work": 1,
     }
-    return _item(store, store.queue_action(tool, desc, payload, provenance, TIER_HIGH))
+    return _item(store, store.queue_action(tool, desc, payload, provenance, WORK_TIER))
 
 
 def decide(
