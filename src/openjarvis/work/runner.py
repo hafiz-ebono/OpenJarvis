@@ -24,6 +24,7 @@ from openjarvis.work.policy import work_mode
 
 RUNNER_GRACE_SECONDS = 2.0
 NOT_RESOLVED = "Tool not available to run here; nothing was done. Ask again."
+NOT_PREPARED = "Could not prepare the call; nothing was run."
 AGENT_RUN = "Agent runs start only from a waiting chat; start the agent again."
 
 
@@ -117,7 +118,14 @@ def sweep_approved() -> int:
 
 
 def resolve_tool(item: ap.WorkItem, config: Any) -> Optional[BaseTool]:
-    """The tool this item was queued for, or None. Provenance must match."""
+    """The tool this item was queued for, or None. Provenance and name match."""
+    tool = _resolve(item, config)
+    if tool is None or tool.spec.name != item.tool:
+        return None  # e.g. a multi-name class serving another tool
+    return tool
+
+
+def _resolve(item: ap.WorkItem, config: Any) -> Optional[BaseTool]:
     raw = _with_store(lambda s: s.get_action(item.id[2:]))
     instance = raw.payload.get("instance") if raw else None
     if isinstance(instance, int):
@@ -141,7 +149,7 @@ def resolve_tool(item: ap.WorkItem, config: Any) -> Optional[BaseTool]:
 def _mcp_tool(server: str, item: ap.WorkItem, config: Any) -> Optional[BaseTool]:
     from openjarvis.core.config import load_config
     from openjarvis.mcp.loader import load_mcp_tools_from_config
-    from openjarvis.tools.work_assistant_tools import _mcp_config, close_mcp_clients
+    from openjarvis.tools.work_assistant_tools import _mcp_config
 
     mcp_cfg = _mcp_config(config if config is not None else load_config())
     if not mcp_cfg.enabled:
@@ -152,12 +160,19 @@ def _mcp_tool(server: str, item: ap.WorkItem, config: Any) -> Optional[BaseTool]
     if len(entries) != 1:
         return None
     entry = {**entries[0], "include_tools": [item.tool], "exclude_tools": []}
-    found, _ = load_mcp_tools_from_config(
+    found, clients = load_mcp_tools_from_config(
         SimpleNamespace(enabled=True, servers=[entry])
     )
     match = [t for t in found if fl.provenance(t) == item.provenance]
-    close_mcp_clients([t for t in found if t not in match])
-    return match[0] if len(match) == 1 else None
+    tool = match[0] if len(match) == 1 else None
+    keep = getattr(tool, "_client", None)
+    for client in clients:
+        if client is not keep:
+            try:
+                client.close()
+            except Exception:  # best-effort shutdown of unused transports
+                pass
+    return tool
 
 
 def run_item(item_id: str) -> Optional[ap.WorkItem]:
@@ -166,26 +181,18 @@ def run_item(item_id: str) -> Optional[ap.WorkItem]:
     try:
         if not ap.claim(store, item_id):
             return ap.get(store, item_id)
-        item = ap.get(store, item_id)  # the stored args, read after the claim
-        raw = store.get_action(item_id[2:])
     finally:
         store.close()
-    if item is None or raw is None or not isinstance(item.args, dict):
-        return _fail(item_id, "Stored arguments unreadable; nothing was run.")
-    if item.provenance.startswith("agent_run:"):
-        return _fail(item_id, AGENT_RUN)
+    # Claimed: from here every path records an outcome; nothing is ever retried.
     try:
-        tool = resolve_tool(item, None)
-    except (ValueError, OSError, TypeError):  # bad config: claimed, never run
-        tool = None
-    if tool is None:
-        return _fail(item_id, NOT_RESOLVED)
-    # built here from config (not the live instance): close its MCP client after
-    fresh_mcp = item.provenance.startswith("mcp:") and tool is not gate.live_tool(
-        raw.payload.get("instance") or 0, item.provenance
-    )
+        prepared = _prepare(item_id)
+    except BaseException:
+        _fail(item_id, NOT_PREPARED)
+        raise
+    if isinstance(prepared, str):
+        return _fail(item_id, prepared)
+    item, tool, timeout, fresh_mcp = prepared
     approval = gate.Approval(item_id, item.args, None)
-    timeout = float(raw.payload.get("timeout") or 30.0)
     timed_out = False
     future = None
     try:
@@ -209,6 +216,29 @@ def run_item(item_id: str) -> Optional[ap.WorkItem]:
             close_mcp_clients([tool])
     gate.finish(approval, result, timed_out, future is None)
     return _with_store(lambda s: ap.get(s, item_id))
+
+
+def _prepare(item_id: str):
+    """(item, tool, timeout, fresh_mcp), or a detail string: fail, nothing run."""
+    store = ap.work_store()
+    try:
+        item = ap.get(store, item_id)  # the stored args, read after the claim
+        raw = store.get_action(item_id[2:])
+    finally:
+        store.close()
+    if item is None or raw is None or not isinstance(item.args, dict):
+        return "Stored arguments unreadable; nothing was run."
+    if item.provenance.startswith("agent_run:"):
+        return AGENT_RUN
+    timeout = float(raw.payload.get("timeout") or 30.0)
+    tool = resolve_tool(item, None)
+    if tool is None:
+        return NOT_RESOLVED
+    instance = raw.payload.get("instance")
+    live = gate.live_tool(instance, item.provenance) if instance else None
+    # built here from config (not the live instance): close its MCP client after
+    fresh_mcp = item.provenance.startswith("mcp:") and tool is not live
+    return item, tool, timeout, fresh_mcp
 
 
 def _fail(item_id: str, detail: str) -> Optional[ap.WorkItem]:

@@ -39,7 +39,9 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
-def _write(store: ApprovalStore, sql: str, args: tuple) -> Optional[int]:
+def _write(
+    store: ApprovalStore, sql: str, args: tuple, *, returning: bool = True
+) -> Optional[int]:
     """Run one UPDATE and commit; rowcount, or None if the DB is busy/locked."""
     # ponytail: reaches into the store's connection; one conditional UPDATE is
     # the whole race guard (SQLite serialises writers, rowcount says who won).
@@ -50,7 +52,10 @@ def _write(store: ApprovalStore, sql: str, args: tuple) -> Optional[int]:
     # Global lock; per-store lock if throughput ever matters.
     with _WRITE_LOCK:
         try:
-            n = len(store._conn.execute(sql + " RETURNING id", args).fetchall())
+            if returning:
+                n = len(store._conn.execute(sql + " RETURNING id", args).fetchall())
+            else:  # upstream store: no SQLite >= 3.35 needed with work mode off
+                n = store._conn.execute(sql, args).rowcount
             store._conn.commit()
             return n
         except sqlite3.OperationalError:
@@ -76,6 +81,7 @@ def transition(
         "UPDATE pending_actions SET status = ?, decision_at = ? "
         f"WHERE id = ? AND status = ? AND expires_at > ? AND {_IS_WORK}",
         (dst, now, action_id, src, now, int(work)),
+        returning=work,
     )
     return None if n is None else n == 1
 

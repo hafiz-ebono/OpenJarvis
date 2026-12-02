@@ -297,7 +297,7 @@ def test_lost_claim_reports_other_runner_outcome(work_on):
 def test_live_registry_does_not_keep_tools_alive(work_on):
     t = WriteTool()
     ex = ToolExecutor([t])
-    id_, prov = id(t), free_list.provenance(t)
+    id_, prov = gate.live_token(t), free_list.provenance(t)
     assert gate.live_tool(id_, prov) is t
     assert gate.live_tool(id_, "mcp:other:fake_write") is None
     del ex, t

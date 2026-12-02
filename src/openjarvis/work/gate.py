@@ -10,6 +10,7 @@ waiting (``user_waiting``), off any event loop thread, outside tool threads
 from __future__ import annotations
 
 import asyncio
+import itertools
 import json
 import threading
 import time
@@ -34,6 +35,9 @@ _WAITING: ContextVar[Optional[tuple[Optional[Callable]]]] = ContextVar(
     "work_user_waiting", default=None
 )
 _LIVE: "weakref.WeakValueDictionary[int, BaseTool]" = weakref.WeakValueDictionary()
+# Process-unique tokens, never reused (unlike id(), which CPython reuses after GC).
+_TOKENS = itertools.count(1)
+_TOKEN_ATTR = "_work_live_token"
 # ponytail: a counter, not a BoundedSemaphore, so MAX_WAITERS is read per call.
 _waiters = 0
 _waiters_lock = threading.Lock()
@@ -74,7 +78,19 @@ def check_tools(tools: list[BaseTool]) -> None:
             "Exclude the tool from one of its sources."
         )
     for t in tools:
-        _LIVE[id(t)] = t
+        live_token(t)
+
+
+def live_token(tool: BaseTool) -> Optional[int]:
+    """Register ``tool`` for later lookup; its token (None: cannot be tagged)."""
+    attrs = getattr(tool, "__dict__", None)
+    if not isinstance(attrs, dict):
+        return None  # never resolvable by instance: fail closed
+    token = attrs.get(_TOKEN_ATTR)
+    if token is None:
+        token = attrs[_TOKEN_ATTR] = next(_TOKENS)
+    _LIVE[token] = tool
+    return token
 
 
 def live_tool(instance: int, provenance: str) -> Optional[BaseTool]:
@@ -212,7 +228,7 @@ def check(
     present = may_wait()
     if fl.is_free(tool, user_present=present):
         return None
-    _LIVE[id(tool)] = tool
+    token = live_token(tool)
     store = ap.work_store()
     try:
         item = ap.queue(
@@ -222,7 +238,7 @@ def check(
             params,
             timeout=tool.spec.timeout_seconds
             or default_timeout,  # what the executor uses
-            instance=id(tool),
+            instance=token,
             extra=describe_extra(name, params),
         )
         waiting = _WAITING.get()

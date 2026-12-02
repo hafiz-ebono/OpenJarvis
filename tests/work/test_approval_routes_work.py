@@ -25,13 +25,13 @@ ARGS = {"card": "example", "text": "hello"}
 class WriteTool(BaseTool):
     tool_id = "fake_write"
 
-    def __init__(self, fail=False):
-        self.fail = fail
+    def __init__(self, fail=False, name="fake_write"):
+        self.fail, self.name = fail, name
         self.calls = []
 
     @property
     def spec(self):
-        return ToolSpec(name="fake_write", description="w", timeout_seconds=5.0)
+        return ToolSpec(name=self.name, description="w", timeout_seconds=5.0)
 
     def execute(self, **params):
         self.calls.append(params)
@@ -78,8 +78,6 @@ def _store_do(fn):
 
 
 def _queue(tool, args=ARGS, *, instance="live", provenance=None, name="fake_write"):
-    if tool is not None:
-        gate.check_tools([tool])
     return _store_do(
         lambda s: ap.queue(
             s,
@@ -87,7 +85,7 @@ def _queue(tool, args=ARGS, *, instance="live", provenance=None, name="fake_writ
             provenance or free_list.provenance(tool),
             args,
             timeout=5.0,
-            instance=id(tool) if instance == "live" else instance,
+            instance=gate.live_token(tool) if instance == "live" else instance,
         )
     ).id
 
@@ -348,17 +346,99 @@ def test_upstream_deny_after_approve_is_409(env_off):
     assert upstream.get_action(uid).status == "approved"
 
 
-def test_unresolvable_config_fails_without_running(env, monkeypatch):
+def test_claimed_item_that_cannot_be_prepared_fails(env, monkeypatch):
     _, client, _ = env
-    wid = _queue(None, instance=None, provenance="mcp:srv:fake_write")
-
-    def bad(*a, **k):
-        raise ValueError("bad servers file")
-
-    monkeypatch.setattr(runner, "_mcp_tool", bad)
+    tool = WriteTool()
+    wid = _queue(tool)
+    monkeypatch.setattr(runner, "schedule_run", lambda *a, **k: None)
     client.post(f"/v1/approvals/{wid}/approve")
-    st = _wait(wid)
-    assert st["state"] == "failed" and "nothing was done" in st["detail"]
+
+    def broken(*a, **k):
+        raise ImportError("missing module")
+
+    monkeypatch.setattr(runner, "resolve_tool", broken)
+    with pytest.raises(ImportError):
+        runner.run_item(wid)
+    st = runner.status(wid)
+    assert st["state"] == "failed" and "nothing was run" in st["detail"]
+    assert tool.calls == []
+
+
+def test_new_instance_does_not_inherit_an_old_token(env):
+    import gc
+
+    old = WriteTool()
+    token = gate.live_token(old)
+    prov = free_list.provenance(old)
+    del old
+    gc.collect()
+    new = WriteTool()
+    assert gate.live_token(new) != token
+    assert gate.live_tool(token, prov) is None
+
+
+def test_same_class_with_another_name_is_refused(env):
+    other = WriteTool(name="other_write")  # same class, so same provenance
+    wid = _queue(other)  # queued as fake_write, live instance serves other_write
+    item = _store_do(lambda s: ap.get(s, wid))
+    assert runner.resolve_tool(item, None) is None
+
+
+def test_upstream_transition_needs_no_returning(tmp_path):
+    store = ApprovalStore(db_path=str(tmp_path / "a.db"))
+    uid = _upstream(store)
+    seen = []
+    conn = store._conn
+
+    class Spy:
+        def execute(self, sql, *a):
+            seen.append(sql)
+            return conn.execute(sql, *a)
+
+        def __getattr__(self, name):
+            return getattr(conn, name)
+
+    store._conn = Spy()
+    assert ap.transition(store, uid, "pending", "approved") is True
+    assert ap.transition(store, uid, "pending", "approved") is False
+    assert seen and not any("RETURNING" in q for q in seen)
+    store._conn = conn
+    store.close()
+
+
+def test_mcp_rung_resolves_only_the_named_server(env, monkeypatch):
+    from types import SimpleNamespace
+
+    import openjarvis.mcp.loader as loader
+    from openjarvis.tools.mcp_adapter import MCPToolAdapter
+
+    class Client:
+        closed = False
+
+        def close(self):
+            self.closed = True
+
+    spec = ToolSpec(name="fake_write", description="w")
+    good_c, bad_c = Client(), Client()
+    good = MCPToolAdapter(good_c, spec, server="srv")
+    bad = MCPToolAdapter(bad_c, spec, server="other")
+    served = {"tools": [bad, good]}
+    monkeypatch.setattr(
+        loader,
+        "load_mcp_tools_from_config",
+        lambda cfg, **k: (served["tools"], [c._client for c in served["tools"]]),
+    )
+    cfg = SimpleNamespace(
+        tools=SimpleNamespace(
+            mcp=SimpleNamespace(enabled=True, servers=[{"name": "srv", "command": "x"}])
+        )
+    )
+    wid = _queue(None, instance=None, provenance="mcp:srv:fake_write")
+    item = _store_do(lambda s: ap.get(s, wid))
+    assert runner.resolve_tool(item, cfg) is good
+    assert bad_c.closed and not good_c.closed
+    served["tools"] = [bad]
+    assert runner.resolve_tool(item, cfg) is None
 
 
 def test_upstream_double_approve_is_409(env_off):
