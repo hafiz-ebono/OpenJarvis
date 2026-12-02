@@ -307,6 +307,7 @@ def test_analytics_follows_config_when_work_off(work_off):
 @pytest.fixture
 def analytics_app(tmp_path, monkeypatch):
     """An analytics server and a config factory; nothing real is ever sent."""
+
     def fake_sdk(client):
         client._posthog = MagicMock()
 

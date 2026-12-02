@@ -6,7 +6,9 @@ from pathlib import Path
 
 _PATH = (
     Path(__file__).resolve().parents[2]
-    / "scripts" / "work_assistant" / "check_zoho_imap.py"
+    / "scripts"
+    / "work_assistant"
+    / "check_zoho_imap.py"
 )
 PASSWORD = "s3cret-app-pw"
 

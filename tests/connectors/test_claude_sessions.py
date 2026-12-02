@@ -25,10 +25,15 @@ def _write(root: Path, project: str, sid: str, lines: list[str]) -> Path:
 
 
 def test_yields_user_and_assistant_text(tmp_path):
-    _write(tmp_path, "-proj-a", "sess1", [
-        _line("user", "hello there"),
-        _line("assistant", [{"type": "text", "text": "hi back"}]),
-    ])
+    _write(
+        tmp_path,
+        "-proj-a",
+        "sess1",
+        [
+            _line("user", "hello there"),
+            _line("assistant", [{"type": "text", "text": "hi back"}]),
+        ],
+    )
     docs = list(ClaudeSessionsConnector(root=str(tmp_path)).sync())
     assert len(docs) == 1
     d = docs[0]
@@ -39,15 +44,27 @@ def test_yields_user_and_assistant_text(tmp_path):
 
 
 def test_skips_tool_results_and_tool_use(tmp_path):
-    _write(tmp_path, "p", "s", [
-        _line("assistant", [
-            {"type": "thinking", "thinking": "SECRETTHOUGHT"},
-            {"type": "tool_use", "name": "Bash", "input": {"command": "TOOLINPUT"}},
-        ]),
-        _line("user", [{"type": "tool_result", "content": "TOOLOUTPUT"}]),
-        json.dumps({"type": "summary", "summary": "SUMMARYTEXT"}),
-        _line("user", "kept"),
-    ])
+    _write(
+        tmp_path,
+        "p",
+        "s",
+        [
+            _line(
+                "assistant",
+                [
+                    {"type": "thinking", "thinking": "SECRETTHOUGHT"},
+                    {
+                        "type": "tool_use",
+                        "name": "Bash",
+                        "input": {"command": "TOOLINPUT"},
+                    },
+                ],
+            ),
+            _line("user", [{"type": "tool_result", "content": "TOOLOUTPUT"}]),
+            json.dumps({"type": "summary", "summary": "SUMMARYTEXT"}),
+            _line("user", "kept"),
+        ],
+    )
     c = list(ClaudeSessionsConnector(root=str(tmp_path)).sync())[0].content
     assert "kept" in c
     for bad in ("SECRETTHOUGHT", "TOOLINPUT", "TOOLOUTPUT", "SUMMARYTEXT"):
@@ -55,9 +72,16 @@ def test_skips_tool_results_and_tool_use(tmp_path):
 
 
 def test_redacts_secrets(tmp_path):
-    _write(tmp_path, f"proj-{FAKE_KEY}", "s", [
-        _line("user", f"key {FAKE_KEY} and password=hunter2 and AKIAABCDEFGHIJKLMNOP"),
-    ])
+    _write(
+        tmp_path,
+        f"proj-{FAKE_KEY}",
+        "s",
+        [
+            _line(
+                "user", f"key {FAKE_KEY} and password=hunter2 and AKIAABCDEFGHIJKLMNOP"
+            ),
+        ],
+    )
     d = list(ClaudeSessionsConnector(root=str(tmp_path)).sync())[0]
     assert FAKE_KEY not in d.content and FAKE_KEY not in d.title
     assert "hunter2" not in d.content and "AKIAABCDEFGHIJKLMNOP" not in d.content
@@ -111,7 +135,7 @@ def test_non_utf8_bytes_no_crash(tmp_path):
     d = tmp_path / "p"
     d.mkdir()
     (d / "s.jsonl").write_bytes(
-        b'\xff\xfe junk\n' + _line("user", "after-junk").encode() + b"\n"
+        b"\xff\xfe junk\n" + _line("user", "after-junk").encode() + b"\n"
     )
     docs = list(ClaudeSessionsConnector(root=str(tmp_path)).sync())
     assert "after-junk" in docs[0].content
