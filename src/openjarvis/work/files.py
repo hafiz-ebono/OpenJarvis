@@ -98,7 +98,9 @@ def secure_existing(path: Path) -> bool:
 def _format_value(value: str) -> str:
     if "\n" in value or "\r" in value:
         raise click.ClickException("A value for the env file cannot span lines.")
-    return f"'{value}'" if (" " in value or "#" in value) else value
+    looks_quoted = len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'"
+    # The reader strips one pair of matching quotes, so quote these too.
+    return f"'{value}'" if (" " in value or "#" in value or looks_quoted) else value
 
 
 def write_env(updates: dict[str, str], path: Path | None = None) -> list[str]:

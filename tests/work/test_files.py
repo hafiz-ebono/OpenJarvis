@@ -238,3 +238,29 @@ def test_upsert_refuses_unreadable_servers():
     doc = tomlkit.parse("[tools.mcp]\nservers = 'servers.json'\n")
     with pytest.raises(click.ClickException):
         upsert_mcp_server(doc, {"name": "trello"})
+
+
+def test_settings_land_beside_existing_sub_tables(fake_home):
+    import tomllib
+
+    fake_home.mkdir(mode=0o700)
+    path = get_config_path()
+    path.write_text(
+        '[engine.ollama]\nhost = "http://127.0.0.1:11434"\n'
+        '[server.auth]\napi_key = "x"\n'
+        "[work]\nenabled = false # why\n"
+    )
+    _apply(path)
+    data = tomllib.loads(path.read_text())
+    for table, values in WORK_SETTINGS.items():
+        for key, value in values.items():
+            assert data[table][key] == value
+    assert data["engine"]["ollama"] == {"host": "http://127.0.0.1:11434"}
+    assert data["server"]["auth"] == {"api_key": "x"}
+    assert "# why" in path.read_text()
+
+
+def test_env_value_that_looks_quoted_round_trips(fake_home):
+    write_env({"A": '"abc"', "B": "'x'"})
+    assert read_env(env_path()) == {"A": '"abc"', "B": "'x'"}
+    assert write_env({"A": '"abc"', "B": "'x'"}) == []
