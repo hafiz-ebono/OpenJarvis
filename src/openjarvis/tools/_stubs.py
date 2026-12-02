@@ -398,7 +398,7 @@ class ToolExecutor:
         if isinstance(params, dict):
             params.pop("_taint", None)
 
-        approval = work_gate.check(tool, tool_call.name, params)
+        approval = work_gate.check(tool, tool_call.name, params, self._default_timeout)
         if approval is not None and approval.result is not None:
             return approval.result
         if approval is not None:

@@ -120,7 +120,7 @@ of them work-mode hooks.
 | `tools/work_assistant_tools.py` | `TRELLO_READ_TOOLS` | imported from `work/free_list.py` (list moved, no logic) | `test_free_list.py::test_trello_read_list_is_the_work_tools_one` |
 | `tools/_stubs.py` | module bottom | `from openjarvis.work import gate as work_gate` (after `BaseTool` is defined, so either module imports first) | `test_gate.py::test_module_imports_alone` |
 | `tools/_stubs.py` | `ToolExecutor.__init__` | `work_gate.check_tools` (duplicate names refused; tools registered for later lookup) | `test_gate.py::test_duplicate_names_rejected_in_work_mode`, `test_gate.py::test_live_registry_does_not_keep_tools_alive` |
-| `tools/_stubs.py` | `ToolExecutor.execute`, after the taint check | `work_gate.check`; returns its result (queued, rejected, still waiting) without running | `test_gate.py::test_unattended_call_queues_and_returns`, `test_gate.py::test_waiting_call_reports_denial`, `test_gate.py::test_unreadable_setting_raises` |
+| `tools/_stubs.py` | `ToolExecutor.execute`, after the taint check | `work_gate.check` (with the executor's default timeout, so the card shows the timeout the run uses); returns its result (queued, rejected, still waiting) without running | `test_gate.py::test_unattended_call_queues_and_returns`, `test_gate.py::test_waiting_call_reports_denial`, `test_gate.py::test_unreadable_setting_raises`, `test_gate.py::test_card_timeout_is_the_executor_timeout`, `test_gate.py::test_tool_thread_never_waits` |
 | `tools/_stubs.py` | `ToolExecutor.execute` | runs the claimed, stored arguments (`params = approval.args`) | `test_gate.py::test_runs_stored_args_not_live_params` |
 | `tools/_stubs.py` | `ToolExecutor.execute`, confirmation | skipped for an approved call (`approval is None and ...`; the click is the confirmation) | `test_gate.py::test_approved_call_skips_confirm` |
 | `tools/_stubs.py` | `ToolExecutor.execute`, before submit | `timed_out = False` | `test_gate.py::test_waiting_call_runs_once_after_approve` |
@@ -128,6 +128,12 @@ of them work-mode hooks.
 | `tools/_stubs.py` | `ToolExecutor.execute`, right after the run | `work_gate.finish` (records the outcome before any later line can raise) | `test_gate.py::test_waiting_call_runs_once_after_approve`, `test_gate.py::test_capacity_exhausted_records_not_run`, `test_gate.py::test_non_result_return_still_records_outcome` |
 | `mcp/server.py` | `MCPServer._handle_tools_call` | re-raises `WorkModeError` (not an MCP error result) | `test_gate.py::test_mcp_server_does_not_swallow_work_mode_error` |
 | `server/agent_manager_routes.py` | `_stream_managed_agent`, tool loop | re-raises `WorkModeError` (not a tool error message) | `test_gate.py::test_sse_tool_loop_does_not_swallow_work_mode_error` |
+
+Not hooked: `workflow/engine.py` (`_execute_node` for every node type, and the
+parallel stage) turns a `WorkModeError` into a failed step; the workflow then
+stops, with no fallback. If an approved call's outcome is lost (the process
+exits mid-run, or the tool runner is already shut down), the card reads
+`unknown` once its timeout plus 60 s has passed; it is never run again.
 
 ## Updating from upstream
 

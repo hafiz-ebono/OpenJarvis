@@ -460,3 +460,38 @@ def test_module_imports_alone(mod):
         [sys.executable, "-c", f"import {mod}"], capture_output=True, text=True
     )
     assert r.returncode == 0, r.stderr
+
+
+def test_tool_thread_never_waits(work_on, monkeypatch):
+    def no_sleep(_):
+        raise AssertionError("waited on a tool thread")
+
+    monkeypatch.setattr(gate.time, "sleep", no_sleep)
+    t = WriteTool()
+    ex = ToolExecutor([t])
+    out = {}
+
+    def worker():
+        with gate.user_waiting():
+            out["may_wait"] = gate.may_wait()
+            t0 = time.monotonic()
+            out["result"] = _call(ex)
+            out["secs"] = time.monotonic() - t0
+
+    th = threading.Thread(target=worker, name="openjarvis-tool-x")
+    th.start()
+    th.join(10)
+    assert out["may_wait"] is False and out["secs"] < 1
+    assert out["result"].content.startswith("Queued for approval as w-")
+    assert t.calls == []
+
+
+def test_card_timeout_is_the_executor_timeout(work_on):
+    t = WriteTool(timeout=0)  # no own timeout: the executor default applies
+    _call(ToolExecutor([t], default_timeout=7.0))
+
+    def payload(s):
+        row = s._conn.execute("SELECT payload FROM pending_actions").fetchone()
+        return json.loads(row[0])
+
+    assert _store_do(payload)["timeout"] == 7.0

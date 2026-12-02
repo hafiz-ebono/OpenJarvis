@@ -203,7 +203,9 @@ def _wait(store, name: str, item_id: str) -> Approval:
         time.sleep(POLL_SECONDS)
 
 
-def check(tool: BaseTool, name: str, params: dict) -> Optional[Approval]:
+def check(
+    tool: BaseTool, name: str, params: dict, default_timeout: float = 30.0
+) -> Optional[Approval]:
     """None: run as upstream. Else run ``args`` (claimed) or return ``result``."""
     if not work_mode():
         return None
@@ -218,7 +220,8 @@ def check(tool: BaseTool, name: str, params: dict) -> Optional[Approval]:
             name,
             fl.provenance(tool),
             params,
-            timeout=tool.spec.timeout_seconds or 30.0,
+            timeout=tool.spec.timeout_seconds
+            or default_timeout,  # what the executor uses
             instance=id(tool),
             extra=describe_extra(name, params),
         )
