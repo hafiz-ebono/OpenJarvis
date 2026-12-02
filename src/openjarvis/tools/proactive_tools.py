@@ -43,6 +43,7 @@ from openjarvis.tools.approval_store import (
     ApprovalStore,
     PendingAction,
 )
+from openjarvis.work.policy import refuse_all_pending, work_mode
 
 # ---------------------------------------------------------------------------
 # Shared store (lazily initialised, one per process)
@@ -378,6 +379,8 @@ class ExecutePendingActionsTool(BaseTool):
     def execute(self, **params: Any) -> ToolResult:
         store = self._store or get_store()
         action_ids: Optional[List[str]] = params.get("action_ids")
+        if msg := refuse_all_pending(action_ids):
+            return ToolResult(tool_name=self.spec.name, success=False, content=msg)
 
         if action_ids:
             actions = [a for a in store.list_approved() if a.id in set(action_ids)]
@@ -565,6 +568,8 @@ def parse_approval_response(
     Call this from any channel message handler before routing the message
     to the main agent, e.g. inside the iMessage daemon or Telegram bot.
     """
+    if work_mode():  # approvals are clicks in the browser, never typed
+        return []
     s = store or get_store()
     processed: List[Dict[str, Any]] = []
 

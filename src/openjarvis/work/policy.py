@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import subprocess
+from fnmatch import fnmatchcase
 from pathlib import Path
 from typing import Any, Callable, Optional
 from urllib.parse import urlsplit
@@ -364,3 +365,92 @@ def git_read_command(
         env[f"GIT_CONFIG_KEY_{i}"], env[f"GIT_CONFIG_VALUE_{i}"] = key, value
     argv = [args[0], "--no-pager", args[1], *_GIT_READ_FLAGS[args[1]], *args[2:]]
     return argv, env
+
+
+# Names under the config dir that hold keys, tokens or work data.
+_SECRET_NAMES = (
+    "env",
+    "config.toml",
+    "cloud-keys.env",
+    ".vault_key",
+    "*.db",
+    "*.db-wal",
+    "*.db-shm",
+    "*.sqlite*",
+)
+_PROCESS_DIRS = ("/proc", "/dev/fd")  # this process's memory, env, open files
+
+
+def _norm(path: Path) -> str:
+    """Absolute, parent links resolved, the name kept; lowercase (macOS disks)."""
+    path = Path(os.path.abspath(path))
+    try:
+        path = path.parent.resolve() / path.name
+    except (OSError, RuntimeError):
+        pass
+    return str(path).lower()
+
+
+def _table(data: Any, key: str) -> dict:
+    value = data.get(key) if isinstance(data, dict) else None
+    return value if isinstance(value, dict) else {}
+
+
+def _secret_files() -> list[Path]:
+    """The config file, the vault key and an MCP servers file it names."""
+    env = os.environ.get("OPENJARVIS_CONFIG")
+    config = Path(env).expanduser() if env else get_config_path()
+    files = [config]
+    try:
+        with open(config, "rb") as fh:
+            data = tomllib.load(fh)
+    except FileNotFoundError:
+        return files
+    except (OSError, ValueError) as exc:
+        raise WorkModeError(f"Cannot read {config}: {exc}") from exc
+    vault = _table(data, "security").get("vault_key_path")
+    if isinstance(vault, str) and vault:
+        files.append(Path(vault).expanduser())
+    servers = _table(_table(data, "tools"), "mcp").get("servers")
+    if isinstance(servers, str) and servers.strip()[:1] not in ("", "[", "{"):
+        path = Path(servers.strip()).expanduser()
+        files.append(path if path.is_absolute() else get_config_dir() / path)
+    return files
+
+
+def is_work_secret(path: Path) -> bool:
+    """Work mode: *path*, any link on the way, or its target is a secret.
+
+    Secrets: keys, tokens and databases under the config dir, the config file,
+    the vault key, the MCP servers file, and this process's own files.
+    """
+    if not work_mode():
+        return False
+    from openjarvis.security.file_policy import _paths_for_policy  # imports us
+
+    root = _norm(get_config_dir()) + os.sep
+    exact = {_norm(p) for p in _secret_files()}
+    for candidate in _paths_for_policy(Path(path)):
+        p = _norm(candidate)
+        if p in exact or any(p == d or p.startswith(d + "/") for d in _PROCESS_DIRS):
+            return True
+        if p.startswith(root):
+            rel = p[len(root) :]
+            name = rel.rpartition(os.sep)[2]
+            if fnmatchcase(rel, "connectors/*.json") or any(
+                fnmatchcase(name, pattern) for pattern in _SECRET_NAMES
+            ):
+                return True
+    return False
+
+
+def auto_approve_allowed() -> bool:
+    """Whether the proactive agent may approve its own actions (not in work mode)."""
+    return not work_mode()
+
+
+def refuse_all_pending(action_ids: Optional[list]) -> Optional[str]:
+    """Work mode: ``execute_pending_actions`` must name the actions it runs."""
+    if work_mode() and not action_ids:
+        return "Work mode: name the action ids to run."
+    return None
