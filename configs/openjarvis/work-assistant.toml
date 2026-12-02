@@ -1,6 +1,6 @@
 # OpenJarvis work-assistant base template. Contains NO secrets:
 # ANTHROPIC_API_KEY lives in ~/.openjarvis/env, never in this file.
-# See docs/work-assistant.md for how to merge these keys into ~/.openjarvis/config.toml.
+# `jarvis work setup` writes these keys. See docs/work-assistant.md for how to merge these keys into ~/.openjarvis/config.toml.
 
 # Work mode: content may go only to Claude or a model on this machine.
 [work]

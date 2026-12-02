@@ -7,12 +7,62 @@ only run after you approve them by typing. Everything below was checked against
 the code and the unit tests (fake model, fake tools). Nothing has been run
 against live services yet; see "Live checks still to run".
 
-**Setup order:** section 1 (base config, keys), 13 (work mode), 2 (Google),
+## Quick start
+
+Run these from a fresh clone. Every command is `uv run jarvis ...`.
+
+1. **Install.** `scripts/work_assistant/install.sh` installs the Python
+   environment, builds the Rust extension and the web app, and checks Node and
+   npm. Add `--check` to only look. It never touches `~/.openjarvis`. If your
+   npm is too old, it prints the fix; `--local-npm` installs a private copy
+   inside the clone instead.
+2. **Set up.** `uv run jarvis work setup` asks for your Claude API key (typed
+   hidden), makes a browser access key for you, then asks yes or no for each
+   source: mail, Trello, Google Drive, folders, git repos and Claude chat
+   history. Each source you turn on is tested; a failing test never stops
+   setup. It shows the config changes and asks before writing them (`--yes`
+   skips the question; `--new-access-key` makes a new access key). It writes
+   the env file and the config, both owner-only, and keeps a dated backup of
+   a config it changes. Running it again changes nothing that is already right.
+   Turning Trello off removes its server entry; the Trello keys stay in the
+   env file.
+3. **Check.** `uv run jarvis work doctor` prints PASS, WARN or FAIL per check
+   and ends with "Safe to use." or the list of what is not safe yet. It only
+   reports: it fixes nothing and never prints a secret. `--live` also makes one
+   tiny Claude call and tests the sources. Exit code 0 means no FAIL.
+4. **Start.** `uv run jarvis work start` runs the web app on this machine and
+   opens your browser, signed in. The access key never appears in a link,
+   command line or output. If the tab did not open, use the one-time link
+   `start` prints (or run `start --no-browser` to get it straight away). The
+   link works once and expires after a few minutes; run `start` again for a
+   new one. `--port` picks another port. Ctrl-C stops the server. `start`
+   checks the config folder first and refuses to run if work mode is off or
+   doctor would FAIL.
+
+What setup writes: `~/.openjarvis/env` (Claude key, access key, any Trello
+keys) and the config file (work mode on, local speech, no analytics, no
+automatic update check, plus the settings for the sources you chose).
+
+Two things to know:
+
+- **Mail on means addresses reach Anthropic unredacted.** Setup says so when
+  you turn it on and turns the PII scanner off for that reason.
+- **Channel replies are not set up by `setup`.** To let the assistant answer a
+  chat sender, edit `[work] reply_senders` in the config by hand (see
+  "Replies" in section 13).
+
+Sections 1, 3 and 4 below are the manual route for the same steps. Use them to
+see what setup writes or to fix one setting by hand.
+
+**Setup order (manual setup):** section 1 (base config, keys), 13 (work mode), 2 (Google),
 3 (mail), 4 (Trello), 5 (git/codebases), 9 (claude.ai chat export), then 8
 (running `jarvis work`, sections 7 and 6 for approvals and daily status). Check
 11 when done.
 
 ## 1. Base config
+
+`jarvis work setup` writes these keys for you (Quick start). The rest of this
+section is the manual route.
 
 `configs/openjarvis/work-assistant.toml` holds only non-secret settings. Merge
 its keys into `~/.openjarvis/config.toml` (do not blindly overwrite other
@@ -74,6 +124,9 @@ titles are indexed, record that here as a limitation.
 
 ## 3. Mail (Zoho IMAP)
 
+`jarvis work setup` asks for the mail account and stores it. The steps below are
+the manual route.
+
 Mail uses the generic `imap` connector. `jarvis connect imap` does NOT work
 (the connector is registered with auth type `oauth`, so the CLI fails with "No
 OAuth provider configured for imap"). Store the account with the script
@@ -94,6 +147,9 @@ stores nothing. Mail is read by the daily status and, for
 drafts, by `save_mail_draft` (section 5, Mail drafts). Live login not yet run.
 
 ## 4. Trello (read-only, via MCP)
+
+`jarvis work setup` asks for the Trello keys and adds or removes the server
+entry. The steps below are the manual route.
 
 **Server:** `@delorenj/mcp-server-trello` (MIT, 440+ stars, on npm and the MCP
 Registry, pushed to within the last week as of 2026-11-25).

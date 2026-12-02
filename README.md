@@ -132,7 +132,10 @@ Full documentation — including Docker deployment, cloud engines, development s
 This fork includes a work assistant: Claude plus read-only access to Google
 Workspace, Zoho mail, Trello, git repos and Claude chat history, with a daily
 status and write actions (Trello comments and cards, mail drafts) that run only
-after you type an explicit approval. Start with `jarvis work`; setup, the approval
+after you type an explicit approval. To get going: `scripts/work_assistant/install.sh`,
+then `uv run jarvis work setup`, `uv run jarvis work doctor` and
+`uv run jarvis work start` (Quick start in
+[docs/work-assistant.md](docs/work-assistant.md)). Chat with `jarvis work`; setup, the approval
 flow, scheduling, known gaps and security notes are in
 [docs/work-assistant.md](docs/work-assistant.md). Work mode
 (`[work] enabled = true`) limits model requests to Claude or this machine. It
