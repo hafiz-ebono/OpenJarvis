@@ -264,3 +264,52 @@ def test_env_value_that_looks_quoted_round_trips(fake_home):
     write_env({"A": '"abc"', "B": "'x'"})
     assert read_env(env_path()) == {"A": '"abc"', "B": "'x'"}
     assert write_env({"A": '"abc"', "B": "'x'"}) == []
+
+
+@pytest.mark.parametrize(
+    "sep",
+    ["\n", "\r", "\r\n", "\x0b", "\x0c", "\x1c", "\x1d", "\x1e", "\x85"] + [" ", " "],
+)
+def test_env_value_cannot_split_lines(fake_home, sep):
+    with pytest.raises(click.ClickException):
+        write_env({"A": f"x{sep}INJECTED=1"})
+    assert not env_path().exists()
+
+
+def test_env_value_with_edge_spaces_round_trips(fake_home):
+    write_env({"A": " x", "B": "y\t"})
+    assert read_env(env_path()) == {"A": " x", "B": "y\t"}
+
+
+def test_config_write_leaves_parent_mode_alone(fake_home, tmp_path, monkeypatch):
+    parent = tmp_path / "shared"
+    parent.mkdir(mode=0o755)
+    parent.chmod(0o755)
+    path = parent / "other.toml"
+    path.write_text("")
+    doc, _ = plan_config(path, WORK_SETTINGS)
+    backup = write_config(path, doc)
+    assert _mode(parent) == 0o755
+    assert _mode(path) == 0o600 and _mode(backup) == 0o600
+    new = tmp_path / "fresh" / "config.toml"
+    write_config(new, plan_config(new, WORK_SETTINGS)[0])
+    assert _mode(new.parent) == 0o700
+
+
+def test_unfixable_loose_mode_is_work_mode_error(fake_home, monkeypatch):
+    fake_home.mkdir(mode=0o700)
+    env_path().write_text("A=1\n")
+    env_path().chmod(0o644)
+
+    def denied(*a, **kw):
+        raise PermissionError("denied")
+
+    monkeypatch.setattr(os, "chmod", denied)
+    with pytest.raises(WorkModeError, match="owner-only"):
+        files.secure_existing(env_path())
+
+
+@pytest.mark.parametrize("text", ["tools = 1\n", "[tools]\nmcp = 1\n"])
+def test_upsert_refuses_non_table_tools(text):
+    with pytest.raises(click.ClickException):
+        upsert_mcp_server(tomlkit.parse(text), {"name": "trello"})

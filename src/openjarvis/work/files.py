@@ -7,6 +7,7 @@ import os
 import re
 import shutil
 import stat
+import tempfile
 import time
 from collections.abc import MutableMapping
 from dataclasses import dataclass
@@ -86,7 +87,10 @@ def secure_existing(path: Path) -> bool:
         return False
     if not mode & 0o077:
         return False
-    os.chmod(path, 0o600)
+    try:
+        os.chmod(path, 0o600)
+    except OSError as exc:
+        raise WorkModeError(f"cannot make {path} owner-only: {exc}") from exc
     click.echo(
         f"warning: {path} was readable by others and is now owner-only; "
         "consider rotating the keys in it.",
@@ -96,11 +100,13 @@ def secure_existing(path: Path) -> bool:
 
 
 def _format_value(value: str) -> str:
-    if "\n" in value or "\r" in value:
+    # The reader splits with str.splitlines(), which knows more than \n.
+    if value.splitlines() not in ([], [value]):
         raise click.ClickException("A value for the env file cannot span lines.")
     looks_quoted = len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'"
-    # The reader strips one pair of matching quotes, so quote these too.
-    return f"'{value}'" if (" " in value or "#" in value or looks_quoted) else value
+    # The reader strips spaces and one pair of matching quotes: quote those.
+    quote = value != value.strip() or " " in value or "#" in value or looks_quoted
+    return f"'{value}'" if quote else value
 
 
 def write_env(updates: dict[str, str], path: Path | None = None) -> list[str]:
@@ -189,22 +195,51 @@ def write_config(path: Path, doc: tomlkit.TOMLDocument) -> Path | None:
         stamp = time.strftime("%Y%m%d-%H%M%S")
         backup = path.with_name(f"{path.name}.bak-{stamp}")
         n = 1
-        while os.path.lexists(backup):  # never overwrite an earlier backup
-            backup = path.with_name(f"{path.name}.bak-{stamp}-{n}")
-            n += 1
-        shutil.copy2(path, backup)
-        os.chmod(backup, 0o600)
-    secure_write_text(path, tomlkit.dumps(doc), mode=0o600)
+        while True:  # O_EXCL: never overwrite an earlier backup
+            try:
+                fd = os.open(backup, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+                break
+            except FileExistsError:
+                backup = path.with_name(f"{path.name}.bak-{stamp}-{n}")
+                n += 1
+        with os.fdopen(fd, "wb") as out, open(path, "rb") as src:
+            shutil.copyfileobj(src, out)
+    _replace_owner_only(path, tomlkit.dumps(doc))
     return backup
+
+
+def _replace_owner_only(path: Path, text: str) -> None:
+    """Atomic 0600 write that leaves an existing parent folder's mode alone.
+
+    ``secure_write_text`` chmods the parent to 0700, which is wrong when
+    ``OPENJARVIS_CONFIG`` points into, say, the home folder.
+    """
+    if not path.parent.exists():
+        path.parent.mkdir(parents=True, mode=0o700)
+    fd, tmp = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=path.parent)
+    try:
+        os.fchmod(fd, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(text)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp, path)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
 
 
 def upsert_mcp_server(doc: tomlkit.TOMLDocument, entry: dict) -> bool:
     """Add or replace the ``[tools.mcp]`` server named ``entry["name"]``."""
     if "tools" not in doc:
         doc["tools"] = tomlkit.table(is_super_table=True)
+    if not isinstance(doc["tools"], MutableMapping):
+        raise click.ClickException("[tools] in the config is not a table.")
     if "mcp" not in doc["tools"]:
         doc["tools"]["mcp"] = tomlkit.table()
     mcp = doc["tools"]["mcp"]
+    if not isinstance(mcp, MutableMapping):
+        raise click.ClickException("[tools.mcp] in the config is not a table.")
     raw = str(_plain(mcp.get("servers", "")) or "[]")
     try:
         servers = json.loads(raw)
