@@ -6,6 +6,7 @@ full path. ``WorkModeError`` always propagates.
 
 from __future__ import annotations
 
+import http.client
 import imaplib
 import os
 import urllib.error
@@ -72,7 +73,13 @@ def read_sources() -> dict:
         text = path.read_text(encoding="utf-8")
     except FileNotFoundError:
         return {}
-    return _validate(tomllib.loads(text))  # TOMLDecodeError is a ValueError
+    try:
+        return _validate(tomllib.loads(text))  # TOMLDecodeError is a ValueError
+    except ValueError:
+        # Fail closed: a bad choices file never reads as "all sources off".
+        raise WorkModeError(
+            "work-sources.toml is not valid. Run: uv run jarvis work setup"
+        ) from None
 
 
 def write_sources(choices: dict) -> None:
@@ -124,12 +131,13 @@ def _mail_status(live: bool) -> SourceResult:
     conn = IMAPConnector(
         credentials_path=str(get_config_dir() / "connectors" / "imap.json")
     )
-    if not conn.is_connected():
-        return SourceResult("mail", False, "Mail is not connected; run setup.")
-    if not live:
-        return SourceResult("mail", True, "Mail credentials saved.")
-    em, pw, host, port, security, _ = conn._resolve_connection()
+    host = "the mail server"
     try:
+        if not conn.is_connected():
+            return SourceResult("mail", False, "Mail is not connected; run setup.")
+        if not live:
+            return SourceResult("mail", True, "Mail credentials saved.")
+        em, pw, host, port, security, _ = conn._resolve_connection()
         conn._close_imap(conn._open_authenticated_imap(em, pw, host, port, security))
     except (imaplib.IMAP4.error, ValueError, OSError) as exc:
         return SourceResult("mail", False, _imap_failure(exc, host))
@@ -141,8 +149,8 @@ def _mail_status(live: bool) -> SourceResult:
 
 def check_trello(api_key: str, token: str, opener=None) -> SourceResult:
     """One read-only GET; the key and token go in a header, never the URL."""
-    if any(c in s for s in (api_key, token) for c in '"\r\n') or not (
-        api_key and token
+    if not all(
+        s and s.isascii() and s.isprintable() and '"' not in s for s in (api_key, token)
     ):
         return SourceResult("trello", False, "The Trello key or token looks wrong.")
     opener = opener or urllib.request.urlopen
@@ -159,7 +167,8 @@ def check_trello(api_key: str, token: str, opener=None) -> SourceResult:
             code = resp.status
     except urllib.error.HTTPError as exc:
         code = exc.code
-    except (urllib.error.URLError, OSError, ValueError):
+        exc.close()
+    except (urllib.error.URLError, http.client.HTTPException, OSError, ValueError):
         return SourceResult("trello", False, "Could not reach Trello (network error).")
     if code in (401, 403):
         return SourceResult("trello", False, "Trello rejected the key or token")
@@ -179,8 +188,10 @@ def trello_mcp_entry() -> dict:
 
 
 def _trello_status(live: bool) -> SourceResult:
+    path = env_path()
+    _refuse_symlink(path)
     try:
-        saved = read_env(env_path())
+        saved = read_env(path)
     except FileNotFoundError:
         saved = {}
     # The shell wins over the env file, as when the env file is loaded.
@@ -225,11 +236,14 @@ def check_paths(paths: list[str], *, git: bool) -> SourceResult:
     name = "repos" if git else "folders"
     bad = 0
     for raw in paths:
-        p = Path(raw).expanduser()
-        if not (p.is_dir() and os.access(p, os.R_OK | os.X_OK)):
-            bad += 1
-        elif git and not (p / ".git").exists():
-            bad += 1
+        try:
+            p = Path(raw).expanduser()  # RuntimeError for ~unknownuser
+            usable = p.is_dir() and os.access(p, os.R_OK | os.X_OK)
+            if usable and git:
+                usable = (p / ".git").exists()
+        except (OSError, RuntimeError, ValueError):
+            usable = False
+        bad += not usable
     if bad:
         kind = (
             "missing, unreadable or not a git repo" if git else "missing or unreadable"
