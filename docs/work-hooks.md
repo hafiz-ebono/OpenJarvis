@@ -118,6 +118,16 @@ of them work-mode hooks.
 | `system/builder.py` | MCP tool build | `MCPToolProvider(client, server=name)` | `test_free_list.py::test_every_mcp_build_site_passes_server[system/builder.py]` |
 | `server/agent_manager_routes.py` | MCP tool build | `MCPToolProvider(client, server=name)` | `test_free_list.py::test_every_mcp_build_site_passes_server[server/agent_manager_routes.py]` |
 | `tools/work_assistant_tools.py` | `TRELLO_READ_TOOLS` | imported from `work/free_list.py` (list moved, no logic) | `test_free_list.py::test_trello_read_list_is_the_work_tools_one` |
+| `tools/_stubs.py` | module bottom | `from openjarvis.work import gate as work_gate` (after `BaseTool` is defined, so either module imports first) | `test_gate.py::test_module_imports_alone` |
+| `tools/_stubs.py` | `ToolExecutor.__init__` | `work_gate.check_tools` (duplicate names refused; tools registered for later lookup) | `test_gate.py::test_duplicate_names_rejected_in_work_mode`, `test_gate.py::test_live_registry_does_not_keep_tools_alive` |
+| `tools/_stubs.py` | `ToolExecutor.execute`, after the taint check | `work_gate.check`; returns its result (queued, rejected, still waiting) without running | `test_gate.py::test_unattended_call_queues_and_returns`, `test_gate.py::test_waiting_call_reports_denial`, `test_gate.py::test_unreadable_setting_raises` |
+| `tools/_stubs.py` | `ToolExecutor.execute` | runs the claimed, stored arguments (`params = approval.args`) | `test_gate.py::test_runs_stored_args_not_live_params` |
+| `tools/_stubs.py` | `ToolExecutor.execute`, confirmation | skipped for an approved call (`approval is None and ...`; the click is the confirmation) | `test_gate.py::test_approved_call_skips_confirm` |
+| `tools/_stubs.py` | `ToolExecutor.execute`, before submit | `timed_out = False` | `test_gate.py::test_waiting_call_runs_once_after_approve` |
+| `tools/_stubs.py` | `ToolExecutor.execute`, `TimeoutError` branch | `timed_out = True` | `test_gate.py::test_timeout_records_unknown` |
+| `tools/_stubs.py` | `ToolExecutor.execute`, right after the run | `work_gate.finish` (records the outcome before any later line can raise) | `test_gate.py::test_waiting_call_runs_once_after_approve`, `test_gate.py::test_capacity_exhausted_records_not_run`, `test_gate.py::test_non_result_return_still_records_outcome` |
+| `mcp/server.py` | `MCPServer._handle_tools_call` | re-raises `WorkModeError` (not an MCP error result) | `test_gate.py::test_mcp_server_does_not_swallow_work_mode_error` |
+| `server/agent_manager_routes.py` | `_stream_managed_agent`, tool loop | re-raises `WorkModeError` (not a tool error message) | `test_gate.py::test_sse_tool_loop_does_not_swallow_work_mode_error` |
 
 ## Updating from upstream
 

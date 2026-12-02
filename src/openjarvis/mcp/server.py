@@ -15,6 +15,7 @@ from openjarvis.mcp.protocol import (
     MCPResponse,
 )
 from openjarvis.tools._stubs import BaseTool, ToolExecutor
+from openjarvis.work.policy import WorkModeError
 
 logger = logging.getLogger(__name__)
 
@@ -325,6 +326,8 @@ class MCPServer:
                 },
                 id=req.id,
             )
+        except WorkModeError:
+            raise  # a work-mode refusal is never a tool error result
         except Exception as exc:
             return MCPResponse.error_response(
                 req.id,

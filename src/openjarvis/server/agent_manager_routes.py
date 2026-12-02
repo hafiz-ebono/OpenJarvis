@@ -1548,6 +1548,8 @@ async def _stream_managed_agent(
                                 "Tool '%s' was not included in the resolved toolkit",
                                 tool_name,
                             )
+                    except WorkModeError:
+                        raise  # a work-mode refusal is never a tool error result
                     except Exception as tool_exc:
                         logger.error(
                             "Tool execution error for %s: %s",
