@@ -243,7 +243,7 @@ def _prepare(item_id: str):
 
 def _fail(item_id: str, detail: str) -> Optional[ap.WorkItem]:
     def go(store: ApprovalStore):
-        ap.record(store, item_id, "failed", detail)
+        ap.record_retrying(store, item_id, "failed", detail)
         return ap.get(store, item_id)
 
     return _with_store(go)

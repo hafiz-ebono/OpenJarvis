@@ -495,3 +495,21 @@ def test_card_timeout_is_the_executor_timeout(work_on):
         return json.loads(row[0])
 
     assert _store_do(payload)["timeout"] == 7.0
+
+
+def test_finish_retries_a_busy_outcome_write(work_on, monkeypatch):
+    item = _store_do(lambda s: ap.queue(s, "fake_write", "m:C", {}, timeout=1.0))
+    _store_do(lambda s: ap.decide(s, item.id, True))
+    assert _store_do(lambda s: ap.claim(s, item.id))
+    real, busy = ap._write, [True]
+
+    def flaky(*a, **kw):
+        if busy and "work_outcomes" in a[1]:
+            busy.pop()
+            return None
+        return real(*a, **kw)
+
+    monkeypatch.setattr(ap, "_write", flaky)
+    res = ToolResult(tool_name="fake_write", content="ok")
+    gate.finish(gate.Approval(item.id, {}, None), res, False, False)
+    assert busy == [] and _state(item.id).state == "done"

@@ -284,3 +284,31 @@ def test_attacker_looking_key_and_tier_are_not_work(s):
     assert ap.list_pending(s) == [] and ap.get(s, pid) is None
     assert ap.decide(s, pid, True) == (False, "missing")
     assert ap.claim(s, pid) is False
+
+
+def test_concurrent_first_open_of_new_store(tmp_path, monkeypatch):
+    home = tmp_path / "fresh"
+    home.mkdir()
+    (home / "config.toml").write_text("[work]\nenabled = true\n")
+    monkeypatch.setenv("OPENJARVIS_HOME", str(home))
+    monkeypatch.setenv("OPENJARVIS_CONFIG", str(home / "config.toml"))
+    barrier = threading.Barrier(4)
+    errors, ids = [], []
+
+    def go(n):
+        try:
+            barrier.wait()
+            st = ap.work_store()
+            try:
+                ids.append(ap.queue(st, f"t{n}", "m:C", {}, timeout=1.0).id)
+            finally:
+                st.close()
+        except Exception as exc:  # noqa: BLE001 - collected for the assert
+            errors.append(exc)
+
+    ths = [threading.Thread(target=go, args=(n,)) for n in range(4)]
+    for t in ths:
+        t.start()
+    for t in ths:
+        t.join(30)
+    assert errors == [] and len(set(ids)) == 4

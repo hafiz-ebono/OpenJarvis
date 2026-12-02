@@ -12,6 +12,7 @@ import json
 import os
 import sqlite3
 import threading
+import time
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Literal, Optional
@@ -33,6 +34,8 @@ UNOBSERVED_NOTE = (
     "it can act without further clicks)"
 )
 _UNKNOWN_AFTER_EXTRA = 60.0
+_OPEN_TRIES = 20
+_RECORD_TRIES = 5
 
 
 def _now() -> str:
@@ -109,7 +112,16 @@ def work_store() -> ApprovalStore:
         os.fchmod(fd, 0o600)
     finally:
         os.close(fd)
-    store = ApprovalStore(str(path))
+    # The first open of a new file switches it to WAL, which answers BUSY
+    # without waiting when another process does the same: retry briefly.
+    for attempt in range(_OPEN_TRIES):
+        try:
+            store = ApprovalStore(str(path))
+            break
+        except sqlite3.OperationalError:
+            if attempt == _OPEN_TRIES - 1:
+                raise
+            time.sleep(0.05)
     store._conn.execute("PRAGMA busy_timeout=5000")
     store._conn.execute(
         "CREATE TABLE IF NOT EXISTS work_outcomes (id TEXT PRIMARY KEY, "
@@ -262,11 +274,30 @@ def record(
     item_id: str,
     outcome: Literal["done", "failed", "unknown"],
     detail: str,
-) -> None:
-    _write(
-        store,
-        "INSERT OR IGNORE INTO work_outcomes (id, outcome, detail, finished_at) "
-        "SELECT id, ?, ?, ? FROM pending_actions "
-        f"WHERE id = ? AND status = ? AND {_IS_WORK}",
-        (outcome, detail, _now(), _raw(item_id), STATUS_EXECUTED, 1),
+) -> bool:
+    """Store the outcome once. False: the DB stayed busy (nothing written)."""
+    return (
+        _write(
+            store,
+            "INSERT OR IGNORE INTO work_outcomes (id, outcome, detail, finished_at) "
+            "SELECT id, ?, ?, ? FROM pending_actions "
+            f"WHERE id = ? AND status = ? AND {_IS_WORK}",
+            (outcome, detail, _now(), _raw(item_id), STATUS_EXECUTED, 1),
+        )
+        is not None
     )
+
+
+def record_retrying(
+    store: ApprovalStore,
+    item_id: str,
+    outcome: Literal["done", "failed", "unknown"],
+    detail: str,
+) -> bool:
+    """``record``, retried while the DB is busy (an outcome must not be lost)."""
+    for attempt in range(_RECORD_TRIES):
+        if record(store, item_id, outcome, detail):
+            return True
+        if attempt < _RECORD_TRIES - 1:
+            time.sleep(0.2)
+    return False

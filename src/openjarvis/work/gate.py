@@ -190,7 +190,7 @@ def _wait(store, name: str, item_id: str) -> Approval:
             claimed = ap.get(store, item_id)  # the stored args, read after the claim
             if claimed is not None and isinstance(claimed.args, dict):
                 return Approval(item_id, claimed.args, None)
-            ap.record(
+            ap.record_retrying(
                 store,
                 item_id,
                 "failed",
@@ -291,7 +291,7 @@ def finish(
         outcome, detail = ("done" if result.success else "failed"), result.content
     store = ap.work_store()
     try:
-        ap.record(store, approval.item_id, outcome, detail)
+        ap.record_retrying(store, approval.item_id, outcome, detail)
     finally:
         store.close()
 
@@ -347,6 +347,6 @@ def agent_run_started(item_id: str) -> None:
     """
     store = ap.work_store()
     try:
-        ap.record(store, item_id, "done", "run started")
+        ap.record_retrying(store, item_id, "done", "run started")
     finally:
         store.close()
