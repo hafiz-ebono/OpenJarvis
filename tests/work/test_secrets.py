@@ -109,6 +109,15 @@ def test_link_to_a_secret_is_refused(work_home, tmp_path):
     _refused(tmp_path / "jarvis" / "env")
 
 
+@pytest.mark.parametrize("name", ["env", "config.toml", ".vault_key"])
+def test_secret_that_is_a_link_elsewhere_refused(work_home, tmp_path, name):
+    # e.g. the env file kept in a dotfiles folder and linked into the config dir
+    home, _ = work_home
+    target = _make(tmp_path / "dotfiles" / f"real_{name.strip('.')}")
+    (home / name).symlink_to(target)
+    _refused(target)
+
+
 def test_process_files_refused(work_home):
     assert is_sensitive_file("/proc/self/environ")
     assert is_sensitive_file("/dev/fd/3")

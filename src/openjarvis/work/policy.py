@@ -305,6 +305,11 @@ _GIT_SAFE_CONFIG = [
     ("diff.external", ""),
     ("log.showSignature", "false"),
     ("protocol.allow", "never"),
+    # A repository's own per-protocol setting beats protocol.allow.
+    *(
+        (f"protocol.{name}.allow", "never")
+        for name in ("ext", "file", "ssh", "git", "http", "https")
+    ),
 ]
 _REPO_SCOPES = {b"local", b"worktree"}  # global and system config are the user's
 _GIT_UNREADABLE = (
@@ -391,6 +396,13 @@ def _norm(path: Path) -> str:
     return str(path).lower()
 
 
+def _target(path: Path) -> str:
+    try:
+        return _norm(path.resolve())
+    except (OSError, RuntimeError):  # a link loop
+        return _norm(path)
+
+
 def _table(data: Any, key: str) -> dict:
     value = data.get(key) if isinstance(data, dict) else None
     return value if isinstance(value, dict) else {}
@@ -429,7 +441,9 @@ def is_work_secret(path: Path) -> bool:
     from openjarvis.security.file_policy import _paths_for_policy  # imports us
 
     root = _norm(get_config_dir()) + os.sep
-    exact = {_norm(p) for p in _secret_files()}
+    # Exact files by name and, when they are links, by target.
+    named = _secret_files() + [get_config_dir() / n for n in _SECRET_NAMES[:4]]
+    exact = {_norm(p) for p in named} | {_target(p) for p in named}
     for candidate in _paths_for_policy(Path(path)):
         p = _norm(candidate)
         if p in exact or any(p == d or p.startswith(d + "/") for d in _PROCESS_DIRS):
