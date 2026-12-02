@@ -1,8 +1,33 @@
 """Work mode: the free git read tools ignore repository settings that start programs."""
 
+import re
+import shutil
 import subprocess
 
+import pytest
+
 from openjarvis.tools.git_tool import GitDiffTool, GitLogTool, GitStatusTool
+from openjarvis.work.policy import WorkModeError
+
+
+def _git_version():
+    if shutil.which("git") is None:
+        return ()
+    out = subprocess.run(["git", "--version"], capture_output=True, text=True)
+    return tuple(int(n) for n in re.findall(r"\d+", out.stdout)[:2])
+
+
+# 2.31: config from the environment; 2.45: lazy fetch can be turned off.
+pytestmark = pytest.mark.skipif(
+    _git_version() < (2, 45), reason="needs git 2.45 or later"
+)
+
+
+@pytest.fixture
+def repos(tmp_path_factory):
+    """A folder outside the OpenJarvis folder (tmp_path is that folder here)."""
+    return tmp_path_factory.mktemp("repos")
+
 
 SIGNATURE = (
     "echo '[GNUPG:] SIG_CREATED ' >&2\n"
@@ -92,16 +117,16 @@ def _read_everything(main, textconv, lazy):
 ALL_MARKS = {"fsmonitor", "hook", "ext", "clean", "gpg", "textconv", "lazy"}
 
 
-def test_work_off_runs_repo_programs_as_upstream(work_off, tmp_path):
+def test_work_off_runs_repo_programs_as_upstream(work_off, repos):
     # The control: without work mode every planted program runs, so the
     # work-mode test below would notice a missing guard.
-    main, textconv, lazy, marks = _hostile(tmp_path)
+    main, textconv, lazy, marks = _hostile(repos)
     _read_everything(main, textconv, lazy)
     assert {p.name for p in marks.iterdir()} == ALL_MARKS
 
 
-def test_work_mode_git_reads_start_no_repo_program(work_on, tmp_path):
-    main, textconv, lazy, marks = _hostile(tmp_path)
+def test_work_mode_git_reads_start_no_repo_program(work_on, repos):
+    main, textconv, lazy, marks = _hostile(repos)
     results = _read_everything(main, textconv, lazy)
     assert [p.name for p in marks.iterdir()] == []
     status = results[0]
@@ -125,11 +150,104 @@ def test_work_mode_leaves_other_git_commands_alone(work_on, monkeypatch):
 
 
 def test_unreadable_setting_is_not_turned_into_a_tool_error(work_on, tmp_path):
-    import pytest
-
-    from openjarvis.work.policy import WorkModeError
-
     work_on.write_text("[work\n")
     for tool in (GitStatusTool(), GitDiffTool(), GitLogTool()):
         with pytest.raises(WorkModeError):
             tool.execute(repo_path=str(tmp_path))
+
+
+def _plain_repo(path):
+    _git(path.parent, "init", "-q", str(path))
+    (path / "f.txt").write_text("a\n")
+    _git(path, "add", ".")
+    _git(path, "commit", "-qm", "i")
+    (path / "f.txt").write_text("a\nb\n")
+    return path
+
+
+def _all_reads(path):
+    return [
+        GitStatusTool().execute(repo_path=str(path)),
+        GitDiffTool().execute(repo_path=str(path)),
+        GitLogTool().execute(repo_path=str(path), count=1),
+    ]
+
+
+def test_work_tree_elsewhere_is_refused(work_on, repos):
+    other = repos / "other"
+    other.mkdir()
+    (other / "notes.txt").write_text("not in the repo\n")
+    repo = _plain_repo(repos / "repo")
+    _git(repo, "config", "core.worktree", str(other))
+    for tool in (GitStatusTool(), GitDiffTool()):
+        with pytest.raises(WorkModeError, match="stay inside the repository"):
+            tool.execute(repo_path=str(repo))
+
+
+def test_repo_covering_the_openjarvis_folder_is_refused(work_on, tmp_path):
+    # tmp_path is the OpenJarvis folder; a repo around it could show its files.
+    _plain_repo(tmp_path)
+    with pytest.raises(WorkModeError, match="away from the OpenJarvis folder"):
+        GitStatusTool().execute(repo_path=str(tmp_path))
+
+
+def test_normal_repo_subfolder_and_submodule_work(work_on, repos):
+    repo = _plain_repo(repos / "repo")
+    (repo / "sub").mkdir()
+    assert all(r.success for r in _all_reads(repo / "sub"))
+    inner = _plain_repo(repos / "inner")
+    _git(inner, "commit", "-qam", "two")
+    _git(
+        repo,
+        "-c",
+        "protocol.file.allow=always",
+        "submodule",
+        "add",
+        "-q",
+        str(inner),
+        "mod",
+    )
+    results = _all_reads(repo / "mod")
+    assert all(r.success for r in results), results
+    assert "f.txt" not in results[0].content  # the submodule is clean
+
+
+def test_status_does_not_enter_submodules(work_on, work_off_marks):
+    repo, marks = work_off_marks
+    for result in _all_reads(repo):
+        assert result.success, result
+    assert [p.name for p in marks.iterdir()] == []
+
+
+@pytest.fixture
+def work_off_marks(repos):
+    """A repo whose submodule names its own filter program (planted after add)."""
+    marks = repos / "marks"
+    marks.mkdir()
+    prog = _script(repos / "clean", f'touch "{marks}/clean"\ncat')
+    inner = _plain_repo(repos / "inner")
+    (inner / ".gitattributes").write_text("*.txt filter=sub\n")
+    _git(inner, "add", ".")
+    _git(inner, "commit", "-qm", "attrs")
+    repo = _plain_repo(repos / "repo")
+    _git(
+        repo,
+        "-c",
+        "protocol.file.allow=always",
+        "submodule",
+        "add",
+        "-q",
+        str(inner),
+        "mod",
+    )
+    mod = repo / "mod"
+    _git(mod, "config", "filter.sub.clean", prog)
+    text = (mod / "f.txt").read_text()
+    (mod / "f.txt").write_text(text.replace("a", "z"))  # same size: git reads it
+    return repo, marks
+
+
+def test_submodule_program_runs_without_work_mode(work_off, work_off_marks):
+    repo, marks = work_off_marks
+    subprocess.run(["git", "status", "--porcelain"], cwd=repo, capture_output=True)
+    assert [p.name for p in marks.iterdir()] == ["clean"]

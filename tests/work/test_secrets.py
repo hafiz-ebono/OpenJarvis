@@ -1,6 +1,8 @@
 """Work mode: secrets and work databases are unreadable; nothing self-approves."""
 
 import json
+import os
+import sys
 
 import pytest
 
@@ -40,6 +42,7 @@ UNDER_CONFIG_DIR = [
     "memory.sqlite",
     "memory.sqlite3",
     "sub/dir/state.db",
+    "whatsapp_baileys_bridge/auth/creds.json",
     "ENV",  # same file on a case-insensitive disk
     "Approvals.DB",
 ]
@@ -116,6 +119,27 @@ def test_secret_that_is_a_link_elsewhere_refused(work_home, tmp_path, name):
     target = _make(tmp_path / "dotfiles" / f"real_{name.strip('.')}")
     (home / name).symlink_to(target)
     _refused(target)
+
+
+@pytest.mark.parametrize(
+    "name", ["env", "config.toml", "work_approvals.db", "connectors/a.json"]
+)
+def test_other_name_for_the_same_folder_refused(work_home, name):
+    # macOS reaches the same files under /System/Volumes/Data as well.
+    home, _ = work_home
+    plain = _make(home / name).resolve()
+    alias = "/System/Volumes/Data" + str(plain)
+    if sys.platform != "darwin" or not os.path.exists(alias):
+        pytest.skip("no /System/Volumes/Data alias here")
+    assert os.path.samefile(alias, plain)
+    _refused(alias)
+
+
+def test_hard_link_to_a_secret_refused(work_home, tmp_path):
+    home, _ = work_home
+    link = tmp_path / "notes.txt"
+    os.link(_make(home / "env"), link)
+    _refused(link)
 
 
 def test_process_files_refused(work_home):

@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import functools
 import hashlib
 import logging
 import os
+import re
 import subprocess
 from fnmatch import fnmatchcase
 from pathlib import Path
@@ -330,9 +332,44 @@ _GIT_SAFE_CONFIG = [
     ),
 ]
 _REPO_SCOPES = {b"local", b"worktree"}  # global and system config are the user's
+# Repo-named keys to override: filter drivers (blanked) and per-protocol allows.
+_GIT_REPO_KEYS = r"^(filter\..*\.(clean|smudge|process)|protocol\..*\.allow)$"
+_GIT_MIN_VERSION = (2, 31)  # GIT_CONFIG_COUNT
 _GIT_UNREADABLE = (
     "Work mode: could not read the repository's git settings; git was not run."
 )
+_GIT_OUTSIDE = (
+    "Work mode: git reads must stay inside the repository at repo_path and away "
+    "from the OpenJarvis folder; git was not run."
+)
+
+
+@functools.lru_cache(maxsize=8)
+def _git_version(git: str) -> tuple[int, ...]:
+    out = subprocess.run([git, "--version"], capture_output=True, text=True)
+    nums = re.findall(r"\d+", out.stdout)[:2]
+    return tuple(int(n) for n in nums)
+
+
+def _ident(path: Any) -> Optional[tuple[int, int]]:
+    """The file's identity (device, inode), following links; None if absent."""
+    try:
+        st = os.stat(path)
+    except (OSError, ValueError):
+        return None
+    return st.st_dev, st.st_ino
+
+
+def _inside(path: Any, ancestor: Any) -> bool:
+    """Whether *path* is *ancestor* or below it, judged by file identity."""
+    want = _ident(ancestor)
+    if want is None:
+        return False
+    try:
+        p = Path(path).resolve()
+    except (OSError, RuntimeError):
+        return False
+    return any(_ident(a) == want for a in (p, *p.parents))
 
 
 def rust_git(get_module: Callable[[], Any]) -> Any:
@@ -352,8 +389,10 @@ def git_read_command(
     """
     if len(args) < 2 or args[1] not in _GIT_READ_FLAGS or not work_mode():
         return args, None
+    if _git_version(args[0]) < _GIT_MIN_VERSION:
+        raise WorkModeError("Work mode: git reads need git 2.31 or later.")
     pairs = list(_GIT_SAFE_CONFIG)
-    # Filter drivers are named by the repository, so list and blank its own.
+    # The repository names its own filter drivers and protocols; override those.
     try:
         found = subprocess.run(
             [
@@ -363,7 +402,7 @@ def git_read_command(
                 "--show-scope",
                 "--name-only",
                 "--get-regexp",
-                r"^filter\..*\.(clean|smudge|process)$",
+                _GIT_REPO_KEYS,
             ],
             cwd=cwd,
             capture_output=True,
@@ -379,28 +418,52 @@ def git_read_command(
         fields = found.stdout.split(b"\0")
         for scope, name in zip(fields[::2], fields[1::2]):
             if scope in _REPO_SCOPES:
-                pairs.append((os.fsdecode(name), ""))
+                key = os.fsdecode(name)
+                pairs.append((key, "never" if key.startswith("protocol.") else ""))
     # The environment form takes any key, even one with "=" in it.
     env = {k: v for k, v in os.environ.items() if k != "GIT_CONFIG_PARAMETERS"}
     env["GIT_NO_LAZY_FETCH"] = "1"
     env["GIT_CONFIG_COUNT"] = str(len(pairs))
     for i, (key, value) in enumerate(pairs):
         env[f"GIT_CONFIG_KEY_{i}"], env[f"GIT_CONFIG_VALUE_{i}"] = key, value
+    _stay_in_repo(args[0], cwd, env)
     argv = [args[0], "--no-pager", args[1], *_GIT_READ_FLAGS[args[1]], *args[2:]]
     return argv, env
 
 
-# Names under the config dir that hold keys, tokens or work data.
-_SECRET_NAMES = (
-    "env",
-    "config.toml",
-    "cloud-keys.env",
-    ".vault_key",
-    "*.db",
-    "*.db-wal",
-    "*.db-shm",
-    "*.sqlite*",
-)
+def _stay_in_repo(git: str, cwd: str, env: dict[str, str]) -> None:
+    """Refuse a repo whose work tree is elsewhere, or that covers our folder."""
+    try:
+        found = subprocess.run(
+            [git, "rev-parse", "--show-toplevel", "--absolute-git-dir"],
+            cwd=cwd,
+            env=env,
+            capture_output=True,
+            timeout=30,
+        )
+    except OSError:
+        return  # bad cwd: the real run fails the same way and says so
+    except subprocess.TimeoutExpired as exc:
+        raise WorkModeError(_GIT_UNREADABLE) from exc
+    lines = found.stdout.split(b"\n")
+    if found.returncode != 0 or len(lines) < 2:
+        return  # not a work tree: git status/diff fail the same way
+    top, git_dir = os.fsdecode(lines[0]), os.fsdecode(lines[1])
+    home = get_config_dir()
+    if (
+        not _inside(cwd, top)
+        or _inside(home, top)
+        or _inside(top, home)
+        or _inside(git_dir, home)
+    ):
+        raise WorkModeError(_GIT_OUTSIDE)
+
+
+# Under the config dir: files that hold keys or tokens, names of work data,
+# and folders of credentials.
+_SECRET_FILES = ("env", "config.toml", "cloud-keys.env", ".vault_key")
+_SECRET_NAMES = ("*.db", "*.db-wal", "*.db-shm", "*.sqlite*")
+_SECRET_PATHS = ("connectors/*.json", "whatsapp_baileys_bridge/auth*")
 _PROCESS_DIRS = ("/proc", "/dev/fd")  # this process's memory, env, open files
 
 
@@ -414,11 +477,17 @@ def _norm(path: Path) -> str:
     return str(path).lower()
 
 
-def _target(path: Path) -> str:
+def _rel_by_identity(path: Path, root_id: tuple[int, int]) -> Optional[str]:
+    """*path* relative to the config dir found by identity (aliases, firmlinks)."""
+    path = Path(os.path.abspath(path))
     try:
-        return _norm(path.resolve())
-    except (OSError, RuntimeError):  # a link loop
-        return _norm(path)
+        path = path.parent.resolve() / path.name
+    except (OSError, RuntimeError):
+        pass
+    for parent in path.parents:
+        if _ident(parent) == root_id:
+            return path.relative_to(parent).as_posix().lower()
+    return None
 
 
 def _table(data: Any, key: str) -> dict:
@@ -458,20 +527,29 @@ def is_work_secret(path: Path) -> bool:
         return False
     from openjarvis.security.file_policy import _paths_for_policy  # imports us
 
-    root = _norm(get_config_dir()) + os.sep
-    # Exact files by name and, when they are links, by target.
-    named = _secret_files() + [get_config_dir() / n for n in _SECRET_NAMES[:4]]
-    exact = {_norm(p) for p in named} | {_target(p) for p in named}
+    home = get_config_dir()
+    root, root_id = _norm(home) + os.sep, _ident(home)
+    named = _secret_files() + [home / n for n in _SECRET_FILES]
+    # By name (fail closed for files not there yet) and by file identity, which
+    # also catches other names for the same file: links, aliases, hard links.
+    exact = {_norm(p) for p in named}
+    ids = {i for p in named if (i := _ident(p))}
     for candidate in _paths_for_policy(Path(path)):
         p = _norm(candidate)
         if p in exact or any(p == d or p.startswith(d + "/") for d in _PROCESS_DIRS):
             return True
-        if p.startswith(root):
-            rel = p[len(root) :]
-            name = rel.rpartition(os.sep)[2]
-            if fnmatchcase(rel, "connectors/*.json") or any(
-                fnmatchcase(name, pattern) for pattern in _SECRET_NAMES
+        if _ident(candidate) in ids:
+            return True
+        rels = [p[len(root) :]] if p.startswith(root) else []
+        if root_id is not None:
+            rels.append(_rel_by_identity(candidate, root_id))
+        for rel in filter(None, rels):
+            name = rel.rpartition("/")[2]
+            if name in _SECRET_FILES or any(
+                fnmatchcase(rel, pattern) for pattern in _SECRET_PATHS
             ):
+                return True
+            if any(fnmatchcase(name, pattern) for pattern in _SECRET_NAMES):
                 return True
     return False
 

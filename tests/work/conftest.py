@@ -1,3 +1,5 @@
+import threading
+
 import pytest
 
 from openjarvis.core.registry import EngineRegistry
@@ -10,6 +12,16 @@ def _config(tmp_path, monkeypatch, text):
     monkeypatch.setenv("OPENJARVIS_HOME", str(tmp_path))
     monkeypatch.setenv("OPENJARVIS_CONFIG", str(path))
     return path
+
+
+@pytest.fixture(autouse=True)
+def no_leftover_runner_timers():
+    """A runner timer from one test must not run against the next test's DB."""
+    yield
+    for t in threading.enumerate():
+        if isinstance(t, threading.Timer):
+            t.cancel()
+            t.join(10)
 
 
 @pytest.fixture
