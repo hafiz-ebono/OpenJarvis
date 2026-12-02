@@ -60,7 +60,7 @@ def _visible(label: str, existing: bool = False, default: str = "") -> str:
 
 
 def _show(value: object) -> str:
-    return "(unset)" if value is None else json.dumps(value)
+    return "(unset)" if value is None else json.dumps(value, default=str)
 
 
 def run_setup(
