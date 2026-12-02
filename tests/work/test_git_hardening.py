@@ -23,6 +23,14 @@ pytestmark = pytest.mark.skipif(
 )
 
 
+@pytest.fixture(autouse=True)
+def _git_identity(monkeypatch):
+    """CI runners have no git user; the test repos below need commits."""
+    for kind in ("AUTHOR", "COMMITTER"):
+        monkeypatch.setenv(f"GIT_{kind}_NAME", "t")
+        monkeypatch.setenv(f"GIT_{kind}_EMAIL", "t@example.invalid")
+
+
 @pytest.fixture
 def repos(tmp_path_factory):
     """A folder outside the OpenJarvis folder (tmp_path is that folder here)."""
