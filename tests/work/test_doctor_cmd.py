@@ -43,9 +43,11 @@ _ENV_NAMES = (
 
 class FakeClaude:
     calls: list[dict] = []
+    inits: list[dict] = []
     fail = False
 
     def __init__(self, **kwargs):
+        FakeClaude.inits.append(kwargs)
         self.messages = self
 
     def create(self, **kwargs):
@@ -83,6 +85,7 @@ def home(tmp_path, monkeypatch):
     stub.AnthropicError = FakeAPIError
     monkeypatch.setitem(sys.modules, "anthropic", stub)
     FakeClaude.calls = []
+    FakeClaude.inits = []
     FakeClaude.fail = False
     return home
 
@@ -326,6 +329,8 @@ def test_live_claude_call_is_tiny(home, monkeypatch):
     assert len(FakeClaude.calls) == 1
     call = FakeClaude.calls[0]
     assert call["model"] == "claude-sonnet-5-5" and call["max_tokens"] == 1
+    init = FakeClaude.inits[0]
+    assert init["timeout"] == 10 and init["max_retries"] == 0
     assert _line(result.output, "Claude live") == "PASS"
 
 
@@ -362,3 +367,68 @@ def test_live_mail_failure_warns(home, monkeypatch, caplog):
     assert _line(result.output, "mail source") == "WARN"
     assert "login failed" in result.output
     _clean(result, caplog)
+
+
+def test_updates_check_warns_unless_off(home, monkeypatch):
+    result = _doctor(monkeypatch)
+    assert _line(result.output, "update check") == "PASS"
+    doc = tomlkit.parse(get_config_path().read_text())
+    del doc["updates"]
+    get_config_path().write_text(tomlkit.dumps(doc))
+    result = _doctor(monkeypatch)
+    assert result.exit_code == 0, result.output
+    assert _line(result.output, "update check") == "WARN"
+
+
+def test_help_says_what_doctor_changes(home):
+    result = CliRunner().invoke(work_cmd.work, ["doctor", "--help"])
+    assert "loading the config makes its folder owner-only" in result.output
+    assert "changes nothing" not in result.output
+
+
+def test_proxy_skips_live_source_tests(home, monkeypatch):
+    (home / "work-sources.toml").write_text('trello = "read"\n')
+    os.chmod(home / "work-sources.toml", 0o600)
+    opened: list = []
+    monkeypatch.setattr(
+        "urllib.request.urlopen", lambda req, timeout: opened.append(req)
+    )
+    monkeypatch.setenv("HTTPS_PROXY", "http://127.0.0.1:9")
+    result = _doctor(monkeypatch, ["--live"])
+    assert opened == [] and FakeClaude.calls == []
+    assert _line(result.output, "live source tests") == "WARN"
+    assert "HTTPS_PROXY" in result.output
+    assert _line(result.output, "trello source") == "PASS"  # offline check only
+
+
+def test_symlinked_env_not_used_for_live(home, monkeypatch, caplog):
+    real = home.parent / "real-env"
+    real.write_text(env_path().read_text())
+    os.chmod(real, 0o600)
+    env_path().unlink()
+    env_path().symlink_to(real)
+    result = _doctor(monkeypatch, ["--live"])
+    assert result.exit_code == 1
+    assert FakeClaude.calls == []
+    assert _line(result.output, "env file") == "FAIL"
+    assert _line(result.output, "Claude live") == "FAIL"
+    _clean(result, caplog)
+
+
+def test_unreadable_env_reported_once(home, monkeypatch):
+    os.chmod(env_path(), 0)
+    try:
+        result = _doctor(monkeypatch)
+    finally:
+        os.chmod(env_path(), 0o600)
+    assert result.exit_code == 1
+    lines = [x for x in result.output.splitlines() if "  env file:" in x]
+    assert len(lines) == 1 and lines[0].startswith("FAIL")
+
+
+def test_malformed_toml_is_a_message(home, monkeypatch):
+    get_config_path().write_text("[[[\n")
+    result = _doctor(monkeypatch)
+    assert result.exit_code == 1
+    assert isinstance(result.exception, SystemExit), result.exception
+    assert "not valid TOML" in result.output

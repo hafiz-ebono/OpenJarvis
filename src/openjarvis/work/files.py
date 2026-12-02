@@ -30,6 +30,7 @@ WORK_SETTINGS: dict[str, dict[str, object]] = {
     "speech": {"backend": "faster-whisper"},
     "server": {"host": "127.0.0.1"},
     "memory": {"enabled": True},
+    "updates": {"auto_update": False},  # no PyPI version check
 }
 # Merged only when the mail source is on: drafts need real recipient addresses.
 MAIL_SETTINGS: dict[str, dict[str, object]] = {"security": {"pii_scanner": False}}

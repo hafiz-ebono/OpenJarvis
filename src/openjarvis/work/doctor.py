@@ -1,8 +1,9 @@
 """``jarvis work doctor``: what is wrong with the work setup, without secrets.
 
-Reports only: never fixes a file, never prints a value from the env file or
-the shell (names only). ``WorkModeError`` is not caught: an invalid setting
-stops doctor with its own message.
+Reports only (loading the config makes its folder owner-only): never fixes
+a file, never prints a value from the env file or the shell (names only).
+``WorkModeError`` is not caught: an invalid setting stops doctor with its own
+message.
 """
 
 from __future__ import annotations
@@ -15,6 +16,8 @@ import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
+
+import tomllib
 
 import openjarvis
 from openjarvis.core.paths import get_config_dir, get_config_path
@@ -95,11 +98,13 @@ def _routed() -> list[str]:
     return [n for n in ("ANTHROPIC_BASE_URL", *PROXY_VARS) if os.environ.get(n)]
 
 
-def _claude_live(key: str) -> Check:
+def _claude_live(key: str, env_linked: bool) -> Check:
     name = "Claude live"
     # ponytail: proxies refused too; the client would send the key through them.
     if routed := _routed():
         return Check(name, "FAIL", f"refused while {', '.join(routed)} is set.")
+    if env_linked:
+        return Check(name, "FAIL", "refused: the env file is a symbolic link.")
     if not key:
         return Check(name, "FAIL", "no Claude key to test.")
     try:
@@ -107,7 +112,7 @@ def _claude_live(key: str) -> Check:
     except ImportError:
         return Check(name, "FAIL", "anthropic package missing.")
     try:
-        anthropic.Anthropic(api_key=key).messages.create(
+        anthropic.Anthropic(api_key=key, timeout=10, max_retries=0).messages.create(
             model=WORK_SETTINGS["intelligence"]["default_model"],
             max_tokens=1,
             messages=[{"role": "user", "content": "ping"}],
@@ -143,16 +148,30 @@ def run_checks(
     else:
         add(Check("work mode", "FAIL", f"off; {_SETUP}"))
 
-    add(_owner_only("config file", config_target()))
-    env_file = env_path()
-    add(_owner_only("env file", env_file))
+    target = config_target()
+    add(_owner_only("config file", target))
     try:
-        saved = read_env(env_file)
+        with open(target, "rb") as fh:
+            updates = tomllib.load(fh).get("updates", {})
     except FileNotFoundError:
-        saved = {}
-    except (OSError, ValueError):
-        saved = {}
-        add(Check("env file", "FAIL", f"{env_file} cannot be read."))
+        updates = {}
+    if isinstance(updates, dict) and updates.get("auto_update") is False:
+        add(Check("update check", "PASS", "off."))
+    else:
+        add(Check("update check", "WARN", "set [updates] auto_update = false"))
+
+    env_file = env_path()
+    env_linked = env_file.is_symlink()
+    env_check = _owner_only("env file", env_file)
+    saved: dict[str, str] = {}
+    if not env_linked:  # a linked env file is never read
+        try:
+            saved = read_env(env_file)
+        except FileNotFoundError:
+            pass
+        except (OSError, ValueError):
+            env_check = Check("env file", "FAIL", f"{env_file} cannot be read.")
+    add(env_check)
 
     def where(var: str) -> str:
         if saved.get(var):
@@ -175,7 +194,7 @@ def run_checks(
     else:
         add(Check("anthropic package", "PASS", "installed."))
     if live:
-        add(_claude_live(claude_key))
+        add(_claude_live(claude_key, env_linked))
 
     access_at = where("OPENJARVIS_API_KEY")
     add(
@@ -198,10 +217,20 @@ def run_checks(
         add(Check("Rust extension", "PASS", "built."))
 
     choices = src.read_sources()  # a bad file raises WorkModeError
+    live_sources = live
+    if live and (routed := _routed()):
+        live_sources = False
+        add(
+            Check(
+                "live source tests",
+                "WARN",
+                f"skipped while {', '.join(routed)} is set.",
+            )
+        )
     for name in src.SOURCES:
         if choices.get(name) in (None, "off", []):
             continue
-        result = src.status(name, choices, live=live)
+        result = src.status(name, choices, live=live_sources)
         add(Check(f"{name} source", "PASS" if result.ok else "WARN", result.message))
 
     if importlib.util.find_spec("faster_whisper") is None:

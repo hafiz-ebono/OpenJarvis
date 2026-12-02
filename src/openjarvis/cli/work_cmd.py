@@ -349,13 +349,21 @@ def setup(yes: bool, new_access_key: bool) -> None:
     "--live", is_flag=True, help="Also make one tiny Claude call and test sources."
 )
 def doctor(live: bool) -> None:
-    """Check the work setup; prints no secrets and changes nothing."""
+    """Check the work setup; prints no secrets.
+
+    Reports only; loading the config makes its folder owner-only.
+    """
+    import tomllib
+
     from openjarvis.work import doctor as work_doctor
+    from openjarvis.work.files import config_target
 
     was_loose = work_doctor.folder_loose()  # load_config tightens it
-    checks = work_doctor.run_checks(
-        load_config(), live=live, folder_was_loose=was_loose
-    )
+    try:
+        config = load_config()
+    except tomllib.TOMLDecodeError:
+        raise click.ClickException(f"{config_target()} is not valid TOML.") from None
+    checks = work_doctor.run_checks(config, live=live, folder_was_loose=was_loose)
     for check in checks:
         click.echo(f"{check.status}  {check.name}: {check.detail}")
     failed = [c.name for c in checks if c.status == "FAIL"]
