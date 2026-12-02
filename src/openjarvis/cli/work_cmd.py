@@ -344,4 +344,22 @@ def setup(yes: bool, new_access_key: bool) -> None:
     sys.exit(work_setup.run_setup(yes=yes, new_access_key=new_access_key))
 
 
+@work.command()
+@click.option(
+    "--live", is_flag=True, help="Also make one tiny Claude call and test sources."
+)
+def doctor(live: bool) -> None:
+    """Check the work setup; prints no secrets and changes nothing."""
+    from openjarvis.work import doctor as work_doctor
+
+    checks = work_doctor.run_checks(load_config(), live=live)
+    for check in checks:
+        click.echo(f"{check.status}  {check.name}: {check.detail}")
+    failed = [c.name for c in checks if c.status == "FAIL"]
+    click.echo(
+        f"Not safe to use yet: {', '.join(failed)}" if failed else "Safe to use."
+    )
+    sys.exit(work_doctor.exit_code(checks))
+
+
 __all__ = ["agent_tools", "run_loop", "work"]
