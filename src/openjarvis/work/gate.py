@@ -19,7 +19,7 @@ import weakref
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
-from typing import Callable, Iterator, Optional
+from typing import Any, Callable, ContextManager, Iterator, Optional
 
 from openjarvis.core.types import ToolResult
 from openjarvis.tools._stubs import BaseTool
@@ -56,6 +56,19 @@ def user_waiting(
         yield
     finally:
         _WAITING.reset(token)
+
+
+def chat_scope(
+    agent: Any, model: Optional[str], lock_for: Callable[[Any], ContextManager]
+) -> ContextManager[None]:
+    """Server chat: wait for clicks without holding the agent's model lock (R13).
+
+    Work mode off, or a request that overrides the model: the upstream lock, and
+    gated calls queue. Otherwise no lock, and a person is waiting.
+    """
+    if work_mode() and (not model or model == agent._model):
+        return user_waiting()
+    return lock_for(agent)
 
 
 def may_wait() -> bool:

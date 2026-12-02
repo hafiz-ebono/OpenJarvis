@@ -29,6 +29,7 @@ from openjarvis.server.models import (
     StreamChoice,
     UsageInfo,
 )
+from openjarvis.work import gate as work_gate
 from openjarvis.work.policy import (
     WorkModeError,
     listed_claude_model,
@@ -696,7 +697,7 @@ def _handle_agent(
     # Locked for the full override-run-restore cycle (#759): only the
     # override/restore lines racing wouldn't be enough, since agent.run()
     # itself reads self._model throughout the call.
-    with _get_agent_model_lock(agent):
+    with work_gate.chat_scope(agent, model, _get_agent_model_lock):
         original_model = agent._model
         if model:
             agent._model = model

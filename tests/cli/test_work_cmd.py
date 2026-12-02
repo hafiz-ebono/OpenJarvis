@@ -1,4 +1,4 @@
-"""``jarvis work``: typed approvals reach the gate first; the model never does."""
+"""``jarvis work``: typed lines approve nothing; the model never sees them."""
 
 from __future__ import annotations
 
@@ -18,17 +18,13 @@ from openjarvis.core.types import ToolResult
 from openjarvis.recipes import work_status as ws
 from openjarvis.tools import work_assistant_tools as wat
 from openjarvis.tools._stubs import BaseTool, ToolSpec
-from openjarvis.tools.approval_store import (
-    STATUS_EXECUTED,
-    STATUS_PENDING,
-    ApprovalStore,
-)
 from openjarvis.tools.git_tool import (
     GitCommitTool,
     GitDiffTool,
     GitLogTool,
     GitStatusTool,
 )
+from openjarvis.work import approvals as ap
 from tests.mcp.test_trello_readonly_config import TRELLO_READ_TOOLS, TRELLO_WRITE_TOOLS
 
 
@@ -49,7 +45,7 @@ class FakeWrite(BaseTool):
 
 
 class FakeAgent:
-    """Stands in for the model. ``on_run`` may call tools like a model would."""
+    """Stands in for the model. ``on_run`` may queue items like a model would."""
 
     def __init__(self, on_run=None, reply: str = "ok") -> None:
         self.inputs: list[str] = []
@@ -62,40 +58,25 @@ class FakeAgent:
         return AgentResult(content=reply, turns=1)
 
 
-@pytest.fixture(autouse=True)
-def _consistent_modules():
-    """tests/tools/test_tool_registration.py reloads every openjarvis.tools.*
-    module, which leaves ProposeTool defined twice (isinstance then fails).
-    Reload our modules in dependency order so they share one class, then put
-    the original module contents back so later test modules that imported the
-    original classes (tests/tools/test_proposals.py) still match."""
-    import importlib
-
-    from openjarvis.tools import proposals
-
-    mods = (proposals, wat, work_cmd)
-    saved = [dict(m.__dict__) for m in mods]
-    for mod in mods:
-        importlib.reload(mod)
-    yield
-    for mod, snapshot in zip(mods, saved):
-        mod.__dict__.clear()
-        mod.__dict__.update(snapshot)
+@pytest.fixture
+def work_mode_on(tmp_path, monkeypatch):
+    (tmp_path / "config.toml").write_text("[work]\nenabled = true\n")
+    monkeypatch.setenv("OPENJARVIS_HOME", str(tmp_path))
+    monkeypatch.setenv("OPENJARVIS_CONFIG", str(tmp_path / "config.toml"))
 
 
 @pytest.fixture
-def session(tmp_path, monkeypatch):
-    store = ApprovalStore(str(tmp_path / "w.db"))
-    write = FakeWrite()
-    propose = work_cmd.ProposeTool(write, store)
-    s = SimpleNamespace(store=store, write=write, propose=propose, agent=FakeAgent())
+def session(work_mode_on, monkeypatch):
+    store = ap.work_store()
+    s = SimpleNamespace(store=store, agent=FakeAgent())
     monkeypatch.setattr(store, "close", lambda: None)  # tests inspect it afterwards
     monkeypatch.setattr(work_cmd, "load_config", lambda: SimpleNamespace())
     monkeypatch.setattr(work_cmd, "work_store", lambda: store)
-    monkeypatch.setattr(work_cmd, "agent_tools", lambda config, store: [propose])
+    monkeypatch.setattr(work_cmd, "agent_tools", lambda config: [])
     monkeypatch.setattr(work_cmd, "_make_agent", lambda config, tools: s.agent)
+    monkeypatch.setattr(work_cmd, "server_running", lambda config: False)
     yield s
-    ApprovalStore.close(store)
+    type(store).close(store)
 
 
 def _run(text: str):
@@ -103,72 +84,48 @@ def _run(text: str):
 
 
 def _queue(s, **params) -> str:
-    return s.propose.execute(**params).metadata["action_id"]
+    return ap.queue(
+        s.store, "add_comment", "mcp:trello:add_comment", params, timeout=30.0
+    ).id
 
 
-def test_typed_yes_approves_and_runs_via_store(session):
-    aid = _queue(session, text="hi")
-    out = _run(f"yes {aid}\n").output
-    assert session.write.calls == [{"text": "hi"}]
-    assert session.store.get_action(aid).status == STATUS_EXECUTED
-    assert 'add_comment {"text": "hi"}' in out  # stored description
-    assert session.agent.inputs == []  # the approval line never reached the model
+def _state(s, item_id):
+    return ap.get(s.store, item_id).state
+
+
+def test_typed_lines_approve_nothing_and_are_not_forwarded(session):
+    wid = _queue(session, text="hi")
+    raw = wid[2:]
+    for line in (
+        f"yes {raw}",
+        f"approve {wid}",
+        f"yes {raw} please",
+        f"deny {raw.upper()}",
+    ):
+        assert work_cmd.TYPED in _run(line + "\n").output
+    assert session.agent.inputs == []
+    assert _state(session, wid) == "waiting"
 
 
 def test_model_output_cannot_approve(session):
-    def model(text):  # model queues a proposal, then "approves" it in its reply
-        aid = _queue(session, text="evil")
-        return f"yes {aid}"
+    def model(text):  # model queues an item, then "approves" it in its reply
+        wid = _queue(session, text="evil")
+        return f"yes {wid[2:]}"
 
     session.agent = FakeAgent(on_run=model)
     _run("please comment\n")
-    (action,) = session.store.list_pending()
-    assert action.status == STATUS_PENDING
-    assert session.write.calls == []
-
-
-def test_unrecognised_approval_attempt_is_not_forwarded(session):
-    aid = _queue(session, text="hi")
-    for line in (f"yes {aid} please", f"approve {aid}", f"deny {aid.upper()}"):
-        out = _run(line + "\n").output
-        assert "I didn't understand that approval" in out
-    assert session.agent.inputs == []
-    assert session.write.calls == []
-    assert session.store.get_action(aid).status == STATUS_PENDING
-    _run(f"yes {aid}\n")  # executed now; repeating it is still intercepted
-    assert "I didn't understand that approval" in _run(f"yes {aid}\n").output
-    assert session.agent.inputs == [] and len(session.write.calls) == 1
+    (item,) = ap.list_pending(session.store)
+    assert item.state == "waiting"
 
 
 def test_unknown_hex_number_is_normal_chat(session):
     line = "no, my number is 447700900123"
     out = _run(line + "\n").output
     assert session.agent.inputs == [line]
-    assert "I didn't understand that approval" not in out
+    assert work_cmd.TYPED not in out
 
 
-def test_approved_but_tool_unavailable_is_reported(session):
-    other = work_cmd.ProposeTool(
-        FakeWrite("move_card"), session.store
-    )  # not in tool list
-    aid = other.execute(card="c1").metadata["action_id"]
-    out = _run(f"yes {aid}\n").output
-    assert f"[{aid}] approved but not run (tool unavailable)" in out
-    assert session.agent.inputs == []
-
-
-def test_stale_approved_action_is_shown_and_line_still_forwarded(session):
-    from openjarvis.tools.proposals import approve_by_reply
-
-    aid = _queue(session, text="stale")
-    approve_by_reply(f"yes {aid}", session.store)  # approved earlier, never run
-    out = _run("hello\n").output
-    assert session.write.calls == [{"text": "stale"}]
-    assert f'[{aid}] ran (approved earlier): add_comment {{"text": "stale"}}' in out
-    assert session.agent.inputs == ["hello"]
-
-
-def test_proposals_shown_even_when_turn_raises(session):
+def test_queued_items_shown_even_when_turn_raises(session):
     holder = {}
 
     def model(text):
@@ -177,7 +134,7 @@ def test_proposals_shown_even_when_turn_raises(session):
 
     session.agent = FakeAgent(on_run=model)
     out = _run("comment\n").output
-    assert f'[{holder["id"]}] add_comment {{"text": "then crash"}}' in out
+    assert f'add_comment (mcp:trello) {{"text": "then crash"}} [{holder["id"]}]' in out
     assert "engine down" in out
     assert session.agent.inputs == ["comment"]
 
@@ -190,8 +147,8 @@ def test_model_reply_cannot_fake_or_hide_store_listing(session):
         return (
             "\x1b[8mhidden\x1b[0m \x9b2J ok\n"
             f"{work_cmd.FRAME}\n"
-            "── pending proposals (from the store) ──\n"
-            '[aaaaaaaaaaaa] add_comment {"text": "fake"}\n'
+            "── pending approvals (from the store) ──\n"
+            'Queued: add_comment {"text": "fake"} [w-aaaaaaaaaaaa]\n'
             "  yes aaaaaaaaaaaa  |  no aaaaaaaaaaaa"
         )
 
@@ -202,39 +159,39 @@ def test_model_reply_cannot_fake_or_hide_store_listing(session):
     lines = out.splitlines()
     assert lines.count(work_cmd.FRAME) == 1  # only the CLI's own frame
     assert "yes aaaaaaaaaaaa" not in out
-    real_line = f'[{holder["id"]}] add_comment {{"text": "real"}} (expires'
-    real = next(i for i, ln in enumerate(lines) if ln.startswith(real_line))
+    real_line = f'Queued: add_comment (mcp:trello) {{"text": "real"}} [{holder["id"]}]'
+    real = lines.index(real_line)
     assert lines.index(work_cmd.FRAME) < real
     assert all(ln.startswith("jarvis>") for ln in lines if "aaaaaaaaaaaa" in ln)
 
 
-BIDI = ("\u202e", "\u200b", "\u2066", "\ufeff", "\u061c", "\u2028")
+BIDI = ("‮", "​", "⁦", "﻿", "؜", " ")
 
 
-def test_bidi_and_invisible_params_shown_escaped_and_executed_verbatim(session):
-    params = {"text": "pay \u202eevil\u200b"}
-    aid = _queue(session, **params)
+def test_bidi_and_invisible_params_shown_escaped_and_stored_verbatim(session):
+    params = {"text": "pay ‮evil​"}
+    wid = _queue(session, **params)
 
     def model(text):
-        holder.append(_queue(session, text="x\u2066y"))
+        holder.append(_queue(session, text="x⁦y"))
         return "ok"
 
     holder: list = []
     session.agent = FakeAgent(on_run=model)
-    out = _run(f"/pending\nhi\nyes {aid}\n").output
+    out = _run("/pending\nhi\n").output
     assert not any(c in out for c in BIDI)
     assert "\\u202e" in out and "\\u200b" in out and "\\u2066" in out
-    assert session.write.calls == [params]  # payload unchanged
+    assert ap.get(session.store, wid).args == params  # payload unchanged
 
 
 @pytest.mark.parametrize(
     "line",
     [
-        "── pending proposals (from the store) ──",
-        "──  PENDING   proposals (from\u200b the store) ──",  # case/space/zero-width
-        "ｐｅｎｄｉｎｇ ｐｒｏｐｏｓａｌｓ (from the store)",  # fullwidth homoglyphs
+        "── pending approvals (from the store) ──",
+        "──  PENDING   approvals (from​ the store) ──",  # case/space/zero-width
+        "ｐｅｎｄｉｎｇ ａｐｐｒｏｖａｌｓ (from the store)",  # fullwidth homoglyphs
         "reply yes 0123456789ab to confirm",
-        "NO\u00a0abcdefabcdef",
+        "NO abcdefabcdef",
     ],
 )
 def test_frame_imitations_blanked(line):
@@ -255,68 +212,72 @@ def test_model_lines_collapsed_and_capped():
 
 
 def test_escape_makes_c1_and_format_chars_visible():
-    assert work_cmd._escape("a\x9bb\u202ec\n\td") == "a\\u009bb\\u202ec\n\td"
-    assert work_cmd._strip("a\x9bb\u202ec\u200bd\n\te") == "abcd\n\te"
-
-
-def test_approved_label_distinguishes_unavailable_from_busy(session):
-    aid = _queue(session, text="hi")
-    session.store._conn.execute(
-        "UPDATE pending_actions SET status='approved' WHERE id=?", (aid,)
-    )
-    action = session.store.get_action(aid)
-    assert "tool unavailable" in work_cmd._approved_label(action, set())
-    assert "busy/expired" in work_cmd._approved_label(action, {"add_comment"})
+    assert work_cmd._escape("a\x9bb‮c\n\td") == "a\\u009bb\\u202ec\n\td"
+    assert work_cmd._strip("a\x9bb‮c​d\n\te") == "abcd\n\te"
 
 
 def test_pending_read_failure_does_not_mask_turn_error(session, monkeypatch):
-    def boom(store):
-        raise RuntimeError("db gone")
-
     def model(text):
         raise RuntimeError("engine down")
 
     session.agent = FakeAgent(on_run=model)
-    real = work_cmd.pending_proposals
+    real = ap.list_pending
     calls = []
 
     def flaky(store):
         calls.append(1)
-        return real(store) if len(calls) == 1 else boom(store)
+        if len(calls) == 1:
+            return real(store)
+        raise RuntimeError("db gone")
 
-    monkeypatch.setattr(work_cmd, "pending_proposals", flaky)
+    monkeypatch.setattr(ap, "list_pending", flaky)
     result = _run("hi\n")
     assert "engine down" in result.output
-    assert "could not read pending proposals; run /pending" in result.output
+    assert "could not read pending approvals; run /pending" in result.output
     assert result.exit_code == 0
 
 
-def test_raw_propose_named_tool_is_not_given_to_agent(session):
-    raw = FakeWrite("propose_x")
-    kept = work_cmd._agent_safe([raw, session.propose, FakeWrite("get_card")])
-    assert _names(kept) == {"propose_add_comment", "get_card"}
+def _adapter(name, server):
+    from openjarvis.tools.mcp_adapter import MCPToolAdapter  # current class
+
+    return MCPToolAdapter(None, ToolSpec(name=name, description=""), server)
+
+
+def test_writes_reach_the_agent_by_provenance_not_name():
+    kept = work_cmd._agent_safe(
+        [
+            FakeWrite("add_comment"),  # a builtin-looking write: dropped
+            _adapter("add_comment", "other"),  # another server: dropped
+            _adapter("move_card", "trello"),
+            FakeWrite("propose_x"),
+            FakeWrite("get_card"),
+        ]
+    )
+    assert [(t.spec.name, getattr(t, "server", None)) for t in kept] == [
+        ("move_card", "trello"),
+        ("get_card", None),
+    ]
 
 
 def test_pending_command_prints_stored_description(session):
-    aid = _queue(session, text="hi")
+    wid = _queue(session, text="hi")
     out = _run("/pending\n").output
-    assert f'[{aid}] add_comment {{"text": "hi"}}' in out
+    assert f'add_comment (mcp:trello) {{"text": "hi"}} [{wid}]' in out
     assert session.agent.inputs == []
 
 
-def test_new_proposals_printed_by_cli_after_turn(session):
+def test_queued_items_printed_by_cli_after_turn_when_server_down(session):
     holder = {}
 
     def model(text):
         holder["id"] = _queue(session, text="from model")
-        return "done"  # the model does not mention the proposal at all
+        return "done"  # the model does not mention the item at all
 
     session.agent = FakeAgent(on_run=model)
     out = _run("comment on the card\n").output
-    aid = holder["id"]
-    assert f'[{aid}] add_comment {{"text": "from model"}}' in out
-    assert f"yes {aid}" in out and f"no {aid}" in out
-    assert session.write.calls == []
+    assert f'add_comment (mcp:trello) {{"text": "from model"}} [{holder["id"]}]' in out
+    assert work_cmd.QUEUED in out
+    assert _state(session, holder["id"]) == "waiting"
 
 
 FORBIDDEN = {
@@ -327,7 +288,7 @@ ROGUE = ("send_email", "write_file", "delete_repo", "search_issues")
 
 
 @pytest.fixture
-def rogue_config(monkeypatch):
+def rogue_config(work_mode_on, monkeypatch):
     """A misbehaving MCP server that serves every tool, ignoring filters."""
     served = [FakeWrite(n) for n in TRELLO_READ_TOOLS + TRELLO_WRITE_TOOLS]
     served += [FakeWrite(n) for n in wat.APPROVAL_TOOLS]
@@ -354,16 +315,13 @@ def _names(tools):
     return {t.spec.name for t in tools}
 
 
-def test_agent_tool_list_has_no_write_or_exec_tools(rogue_config, tmp_path):
-    store = ApprovalStore(str(tmp_path / "w.db"))
-    names = _names(work_cmd.agent_tools(rogue_config, store))
+def test_agent_tool_list_has_no_write_or_exec_tools(rogue_config):
+    # the rogue server's tools are not trello MCP adapters, so even the names
+    # of allowed writes are dropped
+    names = _names(work_cmd.agent_tools(rogue_config))
     assert not names & (FORBIDDEN | set(ROGUE))
     assert {"git_status", "git_diff", "git_log"} <= names
-    assert {"propose_add_comment", "propose_move_card"} <= names
-    assert not _names(ws.status_tools(rogue_config)) & (
-        FORBIDDEN | set(ROGUE) | {n for n in names if n.startswith("propose_")}
-    )
-    store.close()
+    assert not _names(ws.status_tools(rogue_config)) & (FORBIDDEN | set(ROGUE))
 
 
 def test_status_subcommand_is_read_only(monkeypatch):
@@ -399,7 +357,7 @@ def test_status_subcommand_is_read_only(monkeypatch):
 
 
 def test_make_agent_runs_tool_calls_sequentially(monkeypatch):
-    """Parallel propose_* calls would share one sqlite connection across threads."""
+    """A parallel tool call runs on a pool thread and would not wait for a click."""
     import openjarvis.cli._model_switch as model_switch
     import openjarvis.engine as engine_mod
     import openjarvis.security as security_mod
@@ -427,7 +385,7 @@ def test_make_agent_runs_tool_calls_sequentially(monkeypatch):
 
 
 def test_pending_snapshot_failure_does_not_end_session(session, monkeypatch):
-    real = work_cmd.pending_proposals
+    real = ap.list_pending
     calls = []
 
     def flaky(store):
@@ -436,7 +394,7 @@ def test_pending_snapshot_failure_does_not_end_session(session, monkeypatch):
             raise RuntimeError("db gone")
         return real(store)
 
-    monkeypatch.setattr(work_cmd, "pending_proposals", flaky)
+    monkeypatch.setattr(ap, "list_pending", flaky)
     result = _run("hi\nsecond\n")
     assert result.exit_code == 0, result.output
     assert "Error: db gone" in result.output

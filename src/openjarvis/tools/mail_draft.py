@@ -1,6 +1,6 @@
 """Save an approved mail draft to the IMAP Drafts folder (never sends).
 
-Write tool: the model reaches it only through ``ProposeTool`` (approval gate).
+Write tool: in work mode each call waits in the approval gate for a click.
 It builds one RFC 822 message and APPENDs it with the ``\\Draft`` flag using the
 stored IMAP account (``~/.openjarvis/connectors/imap.json``) and the connector's
 DNS-pinned, public-address-only client.
@@ -98,9 +98,8 @@ class SaveMailDraftTool(BaseTool):
                 "required": ["to", "subject", "body"],
             },
             category="mail",
-            # Raw use (``--tools``, server tool picker, MCP server) needs an
-            # interactive confirm; ``jarvis work`` reaches it via ProposeTool,
-            # whose own spec and ``run_approved`` (inner.execute) bypass this.
+            # Outside work mode it needs an interactive confirm; in work mode
+            # the approval click replaces the confirm.
             requires_confirmation=True,
         )
 

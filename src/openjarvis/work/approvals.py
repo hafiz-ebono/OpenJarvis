@@ -63,9 +63,8 @@ def _write(
             return None
 
 
-# Work rows have tier "work", written only by queue(); ProposeTool always writes
-# tier "high" and never copies a model-supplied value into tier, so the marker
-# cannot be forged from tool-call parameters.
+# Work rows have tier "work", written only by queue(); tool-call parameters
+# never choose a row's tier here, so the marker cannot be forged from them.
 WORK_TIER = "work"
 # Each side only touches its own rows (``work`` selects which).
 _IS_WORK = "(tier = 'work') = ?"

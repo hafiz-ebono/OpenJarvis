@@ -269,22 +269,3 @@ def test_raw_tool_requires_confirmation_so_executor_refuses(monkeypatch, tmp_pat
     assert not res.success
     assert "requires confirmation" in res.content
     assert fake.appended == [] and fake.logged_in is None
-
-
-def test_gated_path_still_saves_after_typed_approval(monkeypatch, tmp_path):
-    from openjarvis.tools import proposals  # resolve at call time (reloads)
-    from openjarvis.tools.approval_store import ApprovalStore
-
-    tool, fake = make_tool(monkeypatch, tmp_path)
-    store = ApprovalStore(str(tmp_path / "a.db"))
-    try:
-        propose = proposals.ProposeTool(tool, store)
-        assert propose.spec.requires_confirmation is False
-        aid = propose.execute(**ARGS).metadata["action_id"]
-        assert fake.appended == []
-        proposals.approve_by_reply(f"yes {aid}", store)
-        (res,) = proposals.run_approved(store, {"save_mail_draft": tool})
-        assert res.success, res.content
-        assert len(fake.appended) == 1
-    finally:
-        store.close()

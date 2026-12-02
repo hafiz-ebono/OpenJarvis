@@ -188,34 +188,12 @@ def _proposal(s, hexid="abcdef012345"):
     return a.id
 
 
-def test_chat_reply_cannot_approve_or_run_work_item(s):
-    from openjarvis.tools.proposals import approve_by_reply, run_approved
-
-    i = _q(s).id
-    raw = i[2:]
-    assert approve_by_reply(f"yes {raw}", s) == []
-    assert ap.get(s, i).state == "waiting"
-    ap.decide(s, i, True)
-
-    class Tool:
-        ran = 0
-
-        def execute(self, **kw):
-            Tool.ran += 1
-
-    assert run_approved(s, {"file_write": Tool()}) == [] and Tool.ran == 0
-    assert ap.get(s, i).state == "approved"
-
-
-def test_work_ignores_proposal_rows(s):
-    from openjarvis.tools.proposals import approve_by_reply, pending_proposals
-
+def test_work_ignores_upstream_rows(s):
     p = _proposal(s)
     assert ap.list_pending(s) == [] and ap.get(s, p) is None
     assert ap.decide(s, p, True) == (False, "missing")
     w = _q(s)
-    assert [a.id for a in pending_proposals(s)] == [p]
-    assert approve_by_reply(f"yes {p}", s) == [{"id": p, "approved": True}]
+    assert ap.transition(s, p, ap.STATUS_PENDING, ap.STATUS_APPROVED) is True
     assert ap.claim(s, p) is False and ap.list_approved(s, 0) == []
     ap.record(s, p, "done", "x")
     assert s._conn.execute("SELECT COUNT(*) FROM work_outcomes").fetchone()[0] == 0
@@ -288,38 +266,14 @@ FORGED = {
 }
 
 
-def _forge(s, **params):
-    from openjarvis.tools._stubs import BaseTool, ToolSpec
-    from openjarvis.tools.proposals import ProposeTool
+def test_work_shaped_payload_in_upstream_row_is_not_work(s):
+    from openjarvis.tools.approval_store import TIER_HIGH
 
-    class Inner(BaseTool):
-        tool_id = "file_write"
-
-        @property
-        def spec(self):
-            return ToolSpec(
-                name="file_write", description="d", parameters={}, category="x"
-            )
-
-        def execute(self, **kw):  # pragma: no cover
-            raise AssertionError("must not run")
-
-    res = ProposeTool(Inner(), s).execute(**params)
-    assert res.success
-    row = s._conn.execute(
-        "SELECT id FROM pending_actions ORDER BY rowid DESC"
-    ).fetchone()
-    return row[0]
-
-
-def test_model_cannot_forge_work_item_via_propose_params(s):
-    pid = _forge(s, **FORGED)
+    pid = s.queue_action("file_write", "d", dict(FORGED), "file_write", TIER_HIGH).id
     assert ap.list_pending(s) == [] and ap.get(s, pid) is None
     assert ap.decide(s, pid, True) == (False, "missing")
-    # even once a person approved it as a proposal, work side cannot claim it
-    from openjarvis.tools.proposals import approve_by_reply
-
-    assert approve_by_reply(f"yes {pid}", s) == [{"id": pid, "approved": True}]
+    # even once approved on the upstream side, the work side cannot claim it
+    assert ap.transition(s, pid, ap.STATUS_PENDING, ap.STATUS_APPROVED) is True
     assert ap.list_approved(s, 0) == [] and ap.claim(s, pid) is False
 
 
@@ -330,10 +284,3 @@ def test_attacker_looking_key_and_tier_are_not_work(s):
     assert ap.list_pending(s) == [] and ap.get(s, pid) is None
     assert ap.decide(s, pid, True) == (False, "missing")
     assert ap.claim(s, pid) is False
-
-
-def test_work_rows_invisible_to_proposals(s):
-    from openjarvis.tools.proposals import pending_proposals
-
-    _q(s)
-    assert pending_proposals(s) == []

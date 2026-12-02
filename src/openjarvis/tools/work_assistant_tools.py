@@ -1,4 +1,4 @@
-"""Work-assistant tool list: MCP read tools raw, outside-world writes as proposals.
+"""Work-assistant tool list: MCP read tools, plus a few writes in work mode.
 
 ``build_work_tools`` returns only:
 
@@ -6,18 +6,15 @@
   (an allowlist). Every other MCP tool, from Trello or any other server, is
   dropped with a warning; exposing another server's tools means adding them to
   the allowlist deliberately.
-* In interactive mode, ``propose_*`` wrappers (see ``proposals.py``) for a small
-  allow-list of Trello writes, discovered by a second loader call that reuses the
-  trello server entry with include/exclude swapped, plus ``save_mail_draft`` when
-  that tool is registered. Non-interactive runs (daily status) never load writes.
+* In interactive mode with work mode on, a small allow-list of raw Trello
+  writes, discovered by a second loader call that reuses the trello server
+  entry with include/exclude swapped, plus ``save_mail_draft`` when that tool
+  is registered. Each write call waits in the work approval gate
+  (``openjarvis.work.gate``) for a click in the browser. Work mode off, or a
+  non-interactive run (daily status), never loads writes.
 
 Git/retrieval tools are not added here; the agent's configured tool list covers
-them. Approval is not a tool: the chat/terminal layer calls
-``handle_approval_reply`` (``approve_by_reply`` + ``run_approved``).
-
-Proposals live in their own ``work_approvals.db``, not the proactive agent's
-``approvals.db``, so that agent's ``yes all`` / ``always`` parser and executor
-can never touch them.
+them.
 """
 
 from __future__ import annotations
@@ -31,26 +28,18 @@ from typing import Any, Optional
 from openjarvis.core.config import resolve_mcp_servers
 from openjarvis.core.paths import get_config_dir
 from openjarvis.core.registry import ToolRegistry
-from openjarvis.core.types import ToolResult
 from openjarvis.mcp.loader import load_mcp_tools_from_config
 from openjarvis.tools import mail_draft  # noqa: F401  (registers save_mail_draft)
 from openjarvis.tools._stubs import BaseTool
-from openjarvis.tools.approval_store import ApprovalStore
-from openjarvis.tools.proposals import (
-    ProposeTool,
-    approve_by_reply,
-    format_pending,
-    run_approved,
-    wrap_write_tools,
-)
 from openjarvis.work.approvals import work_store  # noqa: F401  (re-export)
 from openjarvis.work.free_list import TRELLO_READ_TOOLS, TRELLO_SERVER
+from openjarvis.work.policy import work_mode
 
 logger = logging.getLogger(__name__)
 
 MAIL_DRAFT_TOOL = "save_mail_draft"
 
-# Trello writes the agent may propose (create card, move card, comment).
+# Trello writes the agent may ask for (create card, move card, comment).
 GATED_TRELLO_WRITES = ("add_card_to_list", "move_card", "add_comment")
 
 # Every non-read tool of @delorenj/mcp-server-trello 1.8.1 (mirrors the
@@ -132,36 +121,30 @@ def _trello_write_entry(mcp_cfg: SimpleNamespace) -> Optional[dict]:
     return None
 
 
-def build_work_tools(
-    config: Any, *, interactive: bool, store: Optional[ApprovalStore] = None
-) -> list[BaseTool]:
+def build_work_tools(config: Any, *, interactive: bool) -> list[BaseTool]:
     mcp_cfg = _mcp_config(config)
     read_tools, _ = load_mcp_tools_from_config(mcp_cfg)
     tools = _allowed_reads(read_tools)
-    if not interactive:
+    # Writes only where the gate holds them for a click; work mode off has none.
+    if not interactive or not work_mode():
         return tools
 
-    writes: list[BaseTool] = []
     entry = _trello_write_entry(mcp_cfg)
     if entry:
         found, _ = load_mcp_tools_from_config(
             SimpleNamespace(enabled=True, servers=[entry])
         )
-        writes += [t for t in found if t.spec.name in GATED_TRELLO_WRITES]
+        tools += [t for t in found if t.spec.name in GATED_TRELLO_WRITES]
     if ToolRegistry.contains(MAIL_DRAFT_TOOL):
-        writes.append(ToolRegistry.create(MAIL_DRAFT_TOOL))
-
-    gated = set(GATED_TRELLO_WRITES) | {MAIL_DRAFT_TOOL}
-    return wrap_write_tools(
-        tools + writes, gated, store or work_store(), interactive=True
-    )
+        tools.append(ToolRegistry.create(MAIL_DRAFT_TOOL))
+    return tools
 
 
 def close_mcp_clients(tools: list) -> None:
     """Close the MCP clients behind ``tools`` (adapters hold them), best effort."""
     # ponytail: build_work_tools drops the loader's client list, so clients of a
     # server that exposed zero tools are not closed here; process exit reaps them.
-    found = (getattr(getattr(t, "inner", t), "_client", None) for t in tools)
+    found = (getattr(t, "_client", None) for t in tools)
     for client in {id(c): c for c in found if c is not None}.values():
         try:
             client.close()
@@ -169,29 +152,9 @@ def close_mcp_clients(tools: list) -> None:
             pass
 
 
-def handle_approval_reply(
-    text: str, tools: list[BaseTool], store: ApprovalStore
-) -> tuple[list[dict], list[ToolResult]]:
-    """Chat/terminal approval path: apply typed decisions, run what is approved.
-
-    ``text`` must be what the user typed. Each decision and each result carries
-    the STORED description (``"description"`` key / ``metadata``) so the
-    terminal prints what actually ran, never the model's retelling. Never raises
-    on a busy DB (reported as ``"ignored": "busy"``).
-    """
-    decisions = approve_by_reply(text, store)
-    for d in decisions:
-        action = store.get_action(d["id"])
-        d["description"] = action.description if action else ""
-    targets = {t.inner.spec.name: t.inner for t in tools if isinstance(t, ProposeTool)}
-    return decisions, run_approved(store, targets)
-
-
 __all__ = [
     "TRELLO_READ_TOOLS",
     "build_work_tools",
     "close_mcp_clients",
-    "format_pending",
-    "handle_approval_reply",
     "work_store",
 ]

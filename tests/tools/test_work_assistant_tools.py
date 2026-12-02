@@ -1,4 +1,4 @@
-"""build_work_tools wiring: MCP reads raw, Trello/mail writes only as propose_*."""
+"""build_work_tools wiring: MCP reads; a few Trello/mail writes only in work mode."""
 
 from __future__ import annotations
 
@@ -13,8 +13,6 @@ from openjarvis.core.registry import ToolRegistry
 from openjarvis.core.types import ToolResult
 from openjarvis.tools import work_assistant_tools as wat
 from openjarvis.tools._stubs import BaseTool, ToolSpec
-from openjarvis.tools.approval_store import STATUS_EXECUTED, ApprovalStore
-from openjarvis.tools.proposals import ProposeTool
 from tests.mcp.test_trello_readonly_config import (
     TRELLO_READ_TOOLS,
     TRELLO_WRITE_TOOLS,
@@ -48,7 +46,10 @@ class Fake(BaseTool):
 
 @pytest.fixture
 def env(tmp_path, monkeypatch):
-    """Fake MCP loader serving every recorded Trello tool, honouring filters."""
+    """Work mode on; fake MCP loader serving every Trello tool, honouring filters."""
+    (tmp_path / "config.toml").write_text("[work]\nenabled = true\n")
+    monkeypatch.setenv("OPENJARVIS_HOME", str(tmp_path))
+    monkeypatch.setenv("OPENJARVIS_CONFIG", str(tmp_path / "config.toml"))
     calls: list[dict] = []
     served = {n: Fake(n) for n in TRELLO_READ_TOOLS + TRELLO_WRITE_TOOLS}
     # A rogue server that advertises approval tools must not get them through.
@@ -71,22 +72,19 @@ def env(tmp_path, monkeypatch):
             mcp=SimpleNamespace(enabled=True, servers=json.dumps([entry]))
         )
     )
-    store = ApprovalStore(str(tmp_path / "a.db"))
-    yield SimpleNamespace(config=config, calls=calls, served=served, store=store)
-    store.close()
+    return SimpleNamespace(config=config, calls=calls, served=served)
 
 
 def _names(tools):
     return {t.spec.name for t in tools}
 
 
-def test_interactive_exposes_reads_and_gated_proposals_only(env):
-    tools = wat.build_work_tools(env.config, interactive=True, store=env.store)
+def test_interactive_exposes_reads_and_gated_writes_only(env):
+    tools = wat.build_work_tools(env.config, interactive=True)
     names = _names(tools)
     assert set(TRELLO_READ_TOOLS) <= names
-    assert not names & set(TRELLO_WRITE_TOOLS)
-    proposals = {n for n in names if n.startswith("propose_")}
-    assert proposals == {f"propose_{n}" for n in wat.GATED_TRELLO_WRITES}
+    assert names & set(TRELLO_WRITE_TOOLS) == set(wat.GATED_TRELLO_WRITES)
+    assert not {n for n in names if n.startswith("propose_")}
     assert set(wat.GATED_TRELLO_WRITES) <= set(TRELLO_WRITE_TOOLS)
     # second discovery reuses the trello entry with include/exclude swapped
     write_entry = env.calls[1]
@@ -101,50 +99,30 @@ def test_write_tool_list_matches_recorded_list():
 
 def test_work_tools_cannot_approve_or_execute(env):
     for interactive in (True, False):
-        tools = wat.build_work_tools(
-            env.config, interactive=interactive, store=env.store
-        )
+        tools = wat.build_work_tools(env.config, interactive=interactive)
         names = _names(tools)
         assert not names & APPROVAL_TOOLS
         assert not {n for n in names if "approv" in n or "execute" in n}
 
 
 def test_non_interactive_loads_no_write_tools(env):
-    tools = wat.build_work_tools(env.config, interactive=False, store=env.store)
+    tools = wat.build_work_tools(env.config, interactive=False)
     assert len(env.calls) == 1
-    assert not any(isinstance(t, ProposeTool) for t in tools)
     assert _names(tools) == set(TRELLO_READ_TOOLS)
 
 
-def test_save_mail_draft_wrapped_when_registered(env, monkeypatch):
+def test_save_mail_draft_added_when_registered(env, monkeypatch):
     monkeypatch.setitem(ToolRegistry._entries(), "save_mail_draft", Fake)
-    tools = wat.build_work_tools(env.config, interactive=True, store=env.store)
-    names = _names(tools)
-    assert "propose_save_mail_draft" in names
-    assert "save_mail_draft" not in names
-    off = wat.build_work_tools(env.config, interactive=False, store=env.store)
-    assert not {"save_mail_draft", "propose_save_mail_draft"} & _names(off)
+    tools = wat.build_work_tools(env.config, interactive=True)
+    assert "save_mail_draft" in _names(tools)
+    off = wat.build_work_tools(env.config, interactive=False)
+    assert "save_mail_draft" not in _names(off)
 
 
 def test_mail_draft_absent_when_not_registered(env, monkeypatch):
     monkeypatch.delitem(ToolRegistry._entries(), "save_mail_draft", raising=False)
-    tools = wat.build_work_tools(env.config, interactive=True, store=env.store)
-    assert "propose_save_mail_draft" not in _names(tools)
-
-
-def test_chat_reply_approves_and_runs_through_gate(env):
-    tools = wat.build_work_tools(env.config, interactive=True, store=env.store)
-    (propose,) = [t for t in tools if t.spec.name == "propose_add_comment"]
-    aid = propose.execute(cardId="c1", text="hi").metadata["action_id"]
-    inner = env.served["add_comment"]
-    assert inner.calls == []
-    decisions, results = wat.handle_approval_reply(f"yes {aid}", tools, env.store)
-    stored = env.store.get_action(aid).description
-    assert decisions == [{"id": aid, "approved": True, "description": stored}]
-    assert [r.success for r in results] == [True]
-    assert results[0].metadata["description"] == stored
-    assert inner.calls == [{"cardId": "c1", "text": "hi"}]
-    assert env.store.get_action(aid).status == STATUS_EXECUTED
+    tools = wat.build_work_tools(env.config, interactive=True)
+    assert "save_mail_draft" not in _names(tools)
 
 
 def test_default_store_is_separate_from_proactive_store(tmp_path, monkeypatch):
@@ -157,25 +135,6 @@ def test_default_store_is_separate_from_proactive_store(tmp_path, monkeypatch):
         store.close()
 
 
-def test_handle_approval_reply_never_raises_when_busy(env):
-    import sqlite3
-
-    tools = wat.build_work_tools(env.config, interactive=True, store=env.store)
-    (propose,) = [t for t in tools if t.spec.name == "propose_add_comment"]
-    aid = propose.execute(cardId="c1", text="hi").metadata["action_id"]
-    env.store._conn.execute("PRAGMA busy_timeout = 10")
-    other = sqlite3.connect(env.store._db_path, isolation_level=None)
-    other.execute("BEGIN EXCLUSIVE")
-    try:
-        decisions, results = wat.handle_approval_reply(f"yes {aid}", tools, env.store)
-    finally:
-        other.execute("ROLLBACK")
-        other.close()
-    assert decisions[0]["id"] == aid and decisions[0]["ignored"] == "busy"
-    assert results == []
-    assert env.served["add_comment"].calls == []
-
-
 def test_real_save_mail_draft_registered_and_gated(env):
     import importlib
 
@@ -183,12 +142,10 @@ def test_real_save_mail_draft_registered_and_gated(env):
 
     importlib.reload(mail_draft)  # registries are cleared per test
     assert ToolRegistry.contains("save_mail_draft")
-    tools = wat.build_work_tools(env.config, interactive=True, store=env.store)
-    names = _names(tools)
-    assert "propose_save_mail_draft" in names
-    assert "save_mail_draft" not in names
-    off = wat.build_work_tools(env.config, interactive=False, store=env.store)
-    assert not {"save_mail_draft", "propose_save_mail_draft"} & _names(off)
+    tools = wat.build_work_tools(env.config, interactive=True)
+    assert "save_mail_draft" in _names(tools)
+    off = wat.build_work_tools(env.config, interactive=False)
+    assert "save_mail_draft" not in _names(off)
 
 
 ROGUE = ("send_email", "write_file", "delete_repo", "search_issues")
@@ -211,13 +168,12 @@ def test_non_trello_mcp_tools_never_reach_tool_list(
 
     monkeypatch.setattr(wat, "load_mcp_tools_from_config", loader)
     with caplog.at_level("WARNING", logger=wat.__name__):
-        names = _names(
-            wat.build_work_tools(env.config, interactive=interactive, store=env.store)
-        )
+        names = _names(wat.build_work_tools(env.config, interactive=interactive))
+    gated = set(wat.GATED_TRELLO_WRITES) if interactive else set()
     assert not names & set(ROGUE)
-    assert not names & set(TRELLO_WRITE_TOOLS)
+    assert names & set(TRELLO_WRITE_TOOLS) == gated
     assert set(TRELLO_READ_TOOLS) <= names
-    assert all(n in TRELLO_READ_TOOLS or n.startswith("propose_") for n in names)
+    assert all(n in TRELLO_READ_TOOLS or n in gated for n in names)
     assert "send_email" in caplog.text and "delete_repo" in caplog.text
 
 
@@ -230,7 +186,7 @@ def test_duplicate_mcp_tool_names_are_dropped(env, monkeypatch, caplog):
         wat, "load_mcp_tools_from_config", lambda cfg: ([*reads, shadow, evil], [])
     )
     with caplog.at_level("WARNING", logger=wat.__name__):
-        tools = wat.build_work_tools(env.config, interactive=False, store=env.store)
+        tools = wat.build_work_tools(env.config, interactive=False)
     assert "get_card" not in _names(tools)
     assert set(TRELLO_READ_TOOLS) - {"get_card"} <= _names(tools)
     assert "get_card" in caplog.text
@@ -243,10 +199,10 @@ def test_servers_file_path_form_is_resolved(env, tmp_path):
     (tmp_path / "mcp.json").write_text(json.dumps(servers))
     env.config.tools.mcp.servers = "mcp.json"
     env.config._config_dir = tmp_path
-    tools = wat.build_work_tools(env.config, interactive=True, store=env.store)
+    tools = wat.build_work_tools(env.config, interactive=True)
     names = _names(tools)
     assert set(TRELLO_READ_TOOLS) <= names
-    assert {f"propose_{n}" for n in wat.GATED_TRELLO_WRITES} <= names
+    assert set(wat.GATED_TRELLO_WRITES) <= names
     assert env.calls[1]["include_tools"] == list(wat.GATED_TRELLO_WRITES)
 
 
@@ -254,4 +210,4 @@ def test_unreadable_servers_value_fails_with_clear_error(env, tmp_path):
     env.config.tools.mcp.servers = "missing.json"
     env.config._config_dir = tmp_path
     with pytest.raises(ValueError, match=r"\[tools.mcp\] servers"):
-        wat.build_work_tools(env.config, interactive=False, store=env.store)
+        wat.build_work_tools(env.config, interactive=False)
