@@ -1,3 +1,5 @@
+import os
+import subprocess
 import threading
 
 import pytest
@@ -12,6 +14,38 @@ def _config(tmp_path, monkeypatch, text):
     monkeypatch.setenv("OPENJARVIS_HOME", str(tmp_path))
     monkeypatch.setenv("OPENJARVIS_CONFIG", str(path))
     return path
+
+
+_SEND_ATTEMPTS: list[str] = []
+
+
+class _NoRealSend(subprocess.Popen):
+    def __init__(self, args, *a, **kw):
+        argv = [args] if isinstance(args, (str, bytes, os.PathLike)) else args
+        if argv and os.path.basename(os.fsdecode(argv[0])).startswith("osascript"):
+            _SEND_ATTEMPTS.append(os.fsdecode(argv[0]))
+            raise AssertionError(f"test tried to launch {argv[0]!r} (a real send)")
+        super().__init__(args, *a, **kw)
+
+
+@pytest.fixture(autouse=True)
+def no_real_sends(monkeypatch):
+    """Safety net: no test here may reach a real message send.
+
+    Upstream send code catches broad exceptions, so attempts are also
+    recorded and fail the test at teardown.
+    """
+    import openjarvis.channels.imessage_daemon as imessage
+
+    def refuse(*args, **kwargs):
+        _SEND_ATTEMPTS.append("send_imessage")
+        raise AssertionError("test tried a real iMessage send")
+
+    _SEND_ATTEMPTS.clear()
+    monkeypatch.setattr(subprocess, "Popen", _NoRealSend)
+    monkeypatch.setattr(imessage, "send_imessage", refuse)
+    yield
+    assert _SEND_ATTEMPTS == [], f"real send attempted: {_SEND_ATTEMPTS}"
 
 
 @pytest.fixture(autouse=True)

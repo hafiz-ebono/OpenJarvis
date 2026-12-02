@@ -233,8 +233,10 @@ def _run_agent(monkeypatch, store, proposals):
         "execute",
         lambda self, **kw: ToolResult(tool_name="digest_collect", content="id=1 hi"),
     )
+    # The class the agent builds, read now: agents/tool_resolver.py may have
+    # reloaded the tool module since this file imported it.
     monkeypatch.setattr(
-        ExecutePendingActionsTool,
+        proactive_tools.ExecutePendingActionsTool,
         "_run_action",
         lambda self, action: ran.append(action.id) or (True, "ran"),
     )
