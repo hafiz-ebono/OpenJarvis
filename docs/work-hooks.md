@@ -133,6 +133,9 @@ of them work-mode hooks.
 | `server/approval_routes.py` | `approve_action` | `work.routes.decide` (always: only a pending, unexpired item moves, once; 409 otherwise, 503 when the DB is busy; `w-` ids go to the work store) | `test_approval_routes_work.py::test_upstream_double_approve_is_409`, `test_approval_routes_work.py::test_approve_runs_once_from_stored_content` |
 | `server/approval_routes.py` | `deny_action` | `work.routes.decide` (same guard) | `test_approval_routes_work.py::test_upstream_deny_after_approve_is_409`, `test_approval_routes_work.py::test_approve_after_deny_changes_nothing` |
 | `server/api_routes.py` | `include_all_routes`, after the approval router | imports `work.routes` and calls `mount` (work mode only: `GET /v1/approvals/{id}` status route and a sweep that runs items approved before a restart) | `test_approval_routes_work.py::test_status_route_shows_result`, `test_approval_routes_work.py::test_approved_item_runs_after_restart` |
+| `tools/git_tool.py` | `_run_git` | `git_read_command` (work mode: `git status`, `git diff` and `git log` ignore repository settings that start programs; other git commands unchanged) | `test_git_hardening.py::test_work_mode_git_reads_start_no_repo_program`, `test_git_hardening.py::test_work_mode_leaves_other_git_commands_alone` |
+| `tools/git_tool.py` | `GitStatusTool.execute`, `GitDiffTool.execute`, `GitLogTool.execute` | `rust_git` (work mode skips the Rust git path, which runs plain git, for the hardened one above) | `test_git_hardening.py::test_work_mode_git_reads_start_no_repo_program` |
+| `tools/git_tool.py` | `GitStatusTool.execute`, `GitDiffTool.execute` | re-raise `WorkModeError` (not a tool error) | `test_git_hardening.py::test_unreadable_setting_is_not_turned_into_a_tool_error` |
 
 Not hooked: `workflow/engine.py` (`_execute_node` for every node type, and the
 parallel stage) turns a `WorkModeError` into a failed step; the workflow then

@@ -11,6 +11,7 @@ from openjarvis._rust_bridge import get_rust_module
 from openjarvis.core.registry import ToolRegistry
 from openjarvis.core.types import ToolResult
 from openjarvis.tools._stubs import BaseTool, ToolSpec
+from openjarvis.work.policy import WorkModeError, git_read_command, rust_git
 
 logger = logging.getLogger(__name__)
 
@@ -65,13 +66,15 @@ def _run_git(
             success=False,
         )
 
+    argv, env = git_read_command(args, cwd)
     try:
         result = subprocess.run(
-            args,
+            argv,
             capture_output=True,
             text=True,
             cwd=cwd,
             timeout=30,
+            env=env,
         )
     except FileNotFoundError:
         return ToolResult(
@@ -143,7 +146,7 @@ class GitStatusTool(BaseTool):
     def execute(self, **params: Any) -> ToolResult:
         repo_path = params.get("repo_path", ".")
         try:
-            _rust = get_rust_module()
+            _rust = rust_git(get_rust_module)
             output = _rust.GitStatusTool().execute(repo_path)
             return ToolResult(
                 tool_name="git_status",
@@ -151,6 +154,8 @@ class GitStatusTool(BaseTool):
                 success=True,
                 metadata={"returncode": 0},
             )
+        except WorkModeError:
+            raise
         except ImportError as exc:
             logger.debug("Rust git_status fallback to CLI: %s", exc)
         except Exception as exc:
@@ -217,7 +222,7 @@ class GitDiffTool(BaseTool):
 
         if not staged and not file_path:
             try:
-                _rust = get_rust_module()
+                _rust = rust_git(get_rust_module)
                 output = _rust.GitDiffTool().execute(repo_path)
                 return ToolResult(
                     tool_name="git_diff",
@@ -225,6 +230,8 @@ class GitDiffTool(BaseTool):
                     success=True,
                     metadata={"returncode": 0},
                 )
+            except WorkModeError:
+                raise
             except ImportError as exc:
                 logger.debug("Rust git_diff fallback to CLI: %s", exc)
             except Exception as exc:
@@ -390,7 +397,7 @@ class GitLogTool(BaseTool):
             )
 
         try:
-            _rust = get_rust_module()
+            _rust = rust_git(get_rust_module)
             output = _rust.GitLogTool().execute(repo_path, count)
             return ToolResult(
                 tool_name="git_log",

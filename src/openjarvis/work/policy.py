@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import os
+import subprocess
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable, Optional
 from urllib.parse import urlsplit
 from urllib.request import ProxyHandler, Request, build_opener, urlopen
 
@@ -288,3 +289,78 @@ def pinned_engine(
     except Exception as exc:
         raise WorkModeError(problem) from exc
     raise WorkModeError(problem)
+
+
+# Free git reads: flags per subcommand, and settings that stop git starting a
+# program named by the repository's own config.
+_GIT_READ_FLAGS = {
+    "status": ["--ignore-submodules=all"],
+    "diff": ["--no-ext-diff", "--no-textconv", "--ignore-submodules=all"],
+    "log": ["--no-ext-diff", "--no-textconv"],
+}
+_GIT_SAFE_CONFIG = [
+    ("core.fsmonitor", "false"),
+    ("core.hooksPath", "/dev/null"),
+    ("diff.external", ""),
+    ("log.showSignature", "false"),
+    ("protocol.allow", "never"),
+]
+_REPO_SCOPES = {b"local", b"worktree"}  # global and system config are the user's
+_GIT_UNREADABLE = (
+    "Work mode: could not read the repository's git settings; git was not run."
+)
+
+
+def rust_git(get_module: Callable[[], Any]) -> Any:
+    """The Rust git tools; ``ImportError`` in work mode so the hardened CLI runs."""
+    if work_mode():
+        raise ImportError("work mode: git reads run through git_read_command")
+    return get_module()
+
+
+def git_read_command(
+    args: list[str], cwd: str
+) -> tuple[list[str], Optional[dict[str, str]]]:
+    """Work mode: ``git status|diff|log`` that start no program the repo names.
+
+    Returns the argv and environment to run. Other commands, and work mode
+    off, come back unchanged with ``None`` (inherit the environment).
+    """
+    if len(args) < 2 or args[1] not in _GIT_READ_FLAGS or not work_mode():
+        return args, None
+    pairs = list(_GIT_SAFE_CONFIG)
+    # Filter drivers are named by the repository, so list and blank its own.
+    try:
+        found = subprocess.run(
+            [
+                args[0],
+                "config",
+                "-z",
+                "--show-scope",
+                "--name-only",
+                "--get-regexp",
+                r"^filter\..*\.(clean|smudge|process)$",
+            ],
+            cwd=cwd,
+            capture_output=True,
+            timeout=30,
+        )
+    except OSError:
+        found = None  # bad cwd: the real run fails the same way and says so
+    except subprocess.TimeoutExpired as exc:
+        raise WorkModeError(_GIT_UNREADABLE) from exc
+    if found is not None:
+        if found.returncode not in (0, 1):  # 1: no filter configured
+            raise WorkModeError(_GIT_UNREADABLE)
+        fields = found.stdout.split(b"\0")
+        for scope, name in zip(fields[::2], fields[1::2]):
+            if scope in _REPO_SCOPES:
+                pairs.append((os.fsdecode(name), ""))
+    # The environment form takes any key, even one with "=" in it.
+    env = {k: v for k, v in os.environ.items() if k != "GIT_CONFIG_PARAMETERS"}
+    env["GIT_NO_LAZY_FETCH"] = "1"
+    env["GIT_CONFIG_COUNT"] = str(len(pairs))
+    for i, (key, value) in enumerate(pairs):
+        env[f"GIT_CONFIG_KEY_{i}"], env[f"GIT_CONFIG_VALUE_{i}"] = key, value
+    argv = [args[0], "--no-pager", args[1], *_GIT_READ_FLAGS[args[1]], *args[2:]]
+    return argv, env
