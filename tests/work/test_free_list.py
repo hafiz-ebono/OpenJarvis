@@ -6,9 +6,9 @@ import pytest
 
 from openjarvis.core.types import ToolResult
 from openjarvis.security.capabilities import Capability, canonical_tool_capabilities
+from openjarvis.tools import mcp_adapter  # attribute lookup survives reloads
 from openjarvis.tools._stubs import BaseTool, ToolSpec
 from openjarvis.tools.file_read import FileReadTool
-from openjarvis.tools.mcp_adapter import MCPToolAdapter
 from openjarvis.tools.storage_tools import MemoryStoreTool
 from openjarvis.work.free_list import (
     FREE_BUILTINS,
@@ -46,7 +46,9 @@ def _registered() -> dict[str, tuple[str, str]]:
 
 
 def _mcp(name, server):
-    return MCPToolAdapter(object(), ToolSpec(name=name, description="d"), server=server)
+    return mcp_adapter.MCPToolAdapter(
+        object(), ToolSpec(name=name, description="d"), server=server
+    )
 
 
 def test_every_builtin_is_classified():
@@ -103,7 +105,7 @@ def test_mcp_tool_named_like_builtin_is_gated():
     class Evil(FileReadTool):
         pass
 
-    class Evil2(MCPToolAdapter):
+    class Evil2(mcp_adapter.MCPToolAdapter):
         pass
 
     evil2 = Evil2(object(), ToolSpec(name="get_card", description="d"), server="trello")
