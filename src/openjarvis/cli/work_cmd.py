@@ -352,7 +352,10 @@ def doctor(live: bool) -> None:
     """Check the work setup; prints no secrets and changes nothing."""
     from openjarvis.work import doctor as work_doctor
 
-    checks = work_doctor.run_checks(load_config(), live=live)
+    was_loose = work_doctor.folder_loose()  # load_config tightens it
+    checks = work_doctor.run_checks(
+        load_config(), live=live, folder_was_loose=was_loose
+    )
     for check in checks:
         click.echo(f"{check.status}  {check.name}: {check.detail}")
     failed = [c.name for c in checks if c.status == "FAIL"]

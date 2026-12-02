@@ -243,6 +243,7 @@ def _drop_env(name):
         (_chmod("config.toml.bak-20261202-000000", "x = 1\n"), "secret files"),
         (_chmod("work-sources.toml", 'mail = "off"\n'), "secret files"),
         (_chmod("connectors/imap.json", "{}"), "secret files"),
+        (lambda home, mp: os.chmod(home, 0o755), "secret files"),
         (_elsewhere, "config path"),
         (_drop_env("ANTHROPIC_API_KEY"), "Claude key"),
         (_drop_env("OPENJARVIS_API_KEY"), "access key"),

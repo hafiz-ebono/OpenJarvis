@@ -119,8 +119,20 @@ def _claude_live(key: str) -> Check:
     return Check(name, "PASS", "one tiny Claude call worked.")
 
 
+def folder_loose() -> bool:
+    """Whether the config folder is open to others. Call before ``load_config``,
+    which makes the folder 0700 itself and would hide the problem."""
+    folder = get_config_dir()
+    return folder.is_dir() and _loose(folder)
+
+
 def run_checks(
-    config: Any, *, live: bool = False, which=shutil.which, run=subprocess.run
+    config: Any,
+    *,
+    live: bool = False,
+    which=shutil.which,
+    run=subprocess.run,
+    folder_was_loose: bool = False,
 ) -> list[Check]:
     checks: list[Check] = []
     add = checks.append
@@ -245,15 +257,15 @@ def run_checks(
         src.sources_path(),
         *(folder / "connectors").glob("*.json"),
     ]
-    loose = [str(folder)] if folder.exists() and _loose(folder) else []
+    loose = [str(folder)] if folder_was_loose or folder_loose() else []
     loose += sorted({str(p) for p in files if p.exists() and _loose(p)})
     if loose:
         add(
             Check(
                 "secret files",
                 "FAIL",
-                "readable by others (chmod 700 the folder, 600 files): "
-                + ", ".join(loose),
+                "readable by others (chmod 700 the folder, 600 files; loading "
+                "the config makes the folder 0700): " + ", ".join(loose),
             )
         )
     else:
@@ -279,4 +291,4 @@ def exit_code(checks: list[Check]) -> int:
     return 1 if any(c.status == "FAIL" for c in checks) else 0
 
 
-__all__ = ["Check", "exit_code", "run_checks"]
+__all__ = ["Check", "exit_code", "folder_loose", "run_checks"]
