@@ -121,8 +121,8 @@ list (resolved relative to the config directory, as elsewhere in OpenJarvis).
 
 Read (the `include_tools` allow-list): `list_boards`, `list_workspaces`, `list_boards_in_workspace`, `get_lists`, `get_cards_by_list_id`, `get_card`, `get_my_cards`, `get_card_comments`, `get_card_history`, `get_recent_activity`, `get_checklist_items`, `get_checklist_by_name`, `find_checklist_items_by_description`, `get_acceptance_criteria`, `get_board_labels`, `get_board_members`, `get_board_custom_fields`, `get_active_board_info`.
 
-Write / side-effecting (the `exclude_tools` list; the real writes are wrapped as
-approval-gated `propose_*` tools): `add_card_to_list`, `add_cards_to_list`, `add_checklist_item`, `add_comment`, `add_list_to_board`, `archive_card`, `archive_list`, `assign_member_to_card`, `attach_data_to_card`, `attach_file_to_card`, `attach_image_data_to_card`, `attach_image_to_card`, `copy_card`, `copy_checklist`, `create_board`, `create_checklist`, `create_label`, `delete_checklist_item`, `delete_comment`, `delete_label`, `download_attachment`, `get_health`, `get_health_detailed`, `get_health_metadata`, `get_health_performance`, `move_card`, `perform_system_repair`, `remove_member_from_card`, `set_active_board`, `set_active_workspace`, `update_card_custom_field`, `update_card_details`, `update_checklist_item`, `update_comment`, `update_label`, `update_list`, `update_list_position`, `watch_card`, `watch_list`.
+Write / side-effecting (the `exclude_tools` list; in work mode the real writes
+are offered only behind the approval gate, section 13): `add_card_to_list`, `add_cards_to_list`, `add_checklist_item`, `add_comment`, `add_list_to_board`, `archive_card`, `archive_list`, `assign_member_to_card`, `attach_data_to_card`, `attach_file_to_card`, `attach_image_data_to_card`, `attach_image_to_card`, `copy_card`, `copy_checklist`, `create_board`, `create_checklist`, `create_label`, `delete_checklist_item`, `delete_comment`, `delete_label`, `download_attachment`, `get_health`, `get_health_detailed`, `get_health_metadata`, `get_health_performance`, `move_card`, `perform_system_repair`, `remove_member_from_card`, `set_active_board`, `set_active_workspace`, `update_card_custom_field`, `update_card_details`, `update_checklist_item`, `update_comment`, `update_label`, `update_list`, `update_list_position`, `watch_card`, `watch_list`.
 
 `download_attachment`, `set_active_*`, `watch_*`, `get_health*` and
 `perform_system_repair` are excluded too: they write files, local config or
@@ -143,22 +143,24 @@ Live check: see section 11, check 2.
 
 `build_work_tools(config, interactive=...)` in
 `src/openjarvis/tools/work_assistant_tools.py` builds the agent's tool list.
-Interactive sessions add `propose_add_card_to_list`, `propose_move_card`,
-`propose_add_comment` and `propose_save_mail_draft`; these only queue a proposal
-(24 h expiry) in `~/.openjarvis/work_approvals.db` (mode 0600), apart from the
-proactive agent's `approvals.db`. Scheduled (non-interactive) runs load no write
-tools. How you approve, and what is and is not guaranteed, is in section 7.
+With work mode on, interactive sessions also get the listed Trello writes
+(`add_comment`, `move_card`, `add_card_to_list`) and `save_mail_draft` as
+ordinary tools. Nothing wraps them: the work-mode approval gate stops every
+such call and waits for your click in the browser (section 13). With work mode
+off, `jarvis work` loads no write tools at all. Scheduled (non-interactive)
+runs never load write tools. Pending items live in
+`~/.openjarvis/work_approvals.db` (mode 0600), apart from the proactive agent's
+`approvals.db`. How you approve is in section 7.
 
 **Only the recorded Trello read tools are exposed.** `build_work_tools` is an
 allowlist: an MCP tool reaches the agent only if its name is in
-`TRELLO_READ_TOOLS` (the read list above), or as a `propose_*` wrapper. Tools
+`TRELLO_READ_TOOLS` (the read list above), or as one of the gated writes above. Tools
 are matched by NAME against that list, whichever server serves them, so
 configure only the Trello MCP server: another server's tool called `get_card`
 would pass the check. A name served more than once is dropped entirely, so a
 second server cannot shadow a Trello read tool. Every dropped tool is named in
 one warning. To expose another server's tools you must add them to the
-allowlist in `work_assistant_tools.py` deliberately (writes as gated
-proposals).
+allowlist in `work_assistant_tools.py` deliberately (writes behind the approval gate).
 
 ## 5. Codebases and git
 
@@ -201,9 +203,8 @@ Live check: section 11, check 3.
 
 ### Mail drafts
 
-`propose_save_mail_draft` (tool `save_mail_draft`, `src/openjarvis/tools/mail_draft.py`)
-queues a draft for approval like any other write. When you approve it with
-`yes <id>`, it logs in with the account in `~/.openjarvis/connectors/imap.json`
+`save_mail_draft` (`src/openjarvis/tools/mail_draft.py`) waits for your click
+like any other write in work mode. When you approve it in the browser, it logs in with the account in `~/.openjarvis/connectors/imap.json`
 (same DNS-pinned, public-host-only client as the IMAP connector), finds the
 mailbox flagged `\Drafts` (else `Drafts`) and APPENDs the message with the
 `\Draft` flag. It can only save drafts: it has no send or SMTP code, and you
@@ -217,8 +218,8 @@ spec sets `requires_confirmation`. That flag is NOT a guarantee: the MCP server
 and agents without a confirm callback refuse the raw tool, but `jarvis ask`,
 `jarvis agent ask --auto-approve` and the managed-agent and deep-research paths
 of `jarvis serve` auto-approve confirmations. Never list `save_mail_draft` in
-`--tools`, `[tools] enabled` or a managed agent's tool picker. `jarvis work`
-reaches it only via `propose_save_mail_draft` and your typed approval.
+`--tools`, `[tools] enabled` or a managed agent's tool picker. In work
+mode `jarvis work` reaches it only through the approval gate and your click.
 Live check: section 11, check 6.
 
 ## 6. Daily status (scheduling)
@@ -230,7 +231,7 @@ each isolated: a failure prints `<source> unavailable: <reason>` and the rest
 still run. Only then does one tool-less model call summarize it with sources
 cited; collected text is delimited as untrusted data in the prompt. Collectors
 only ever see `build_work_tools(config, interactive=False)` plus
-`git_status`/`git_diff`/`git_log`/`retrieval`, with every `propose_*`,
+`git_status`/`git_diff`/`git_log`/`retrieval`, with every
 Trello-write, `save_mail_draft`, `git_commit` and approval tool filtered out
 (`test_status_run_has_no_write_or_propose_tools`). Connector sources check `is_connected()` and `sync_status().error` first, so a
 broken login shows as unavailable, not "nothing new". The IMAP sync fetches at
@@ -273,66 +274,43 @@ function-calling loop) with the engine and model `jarvis chat` would pick
 same security setup. The agent gets only the read-only tools from `[agent]
 tools` (`git_status`, `git_diff`, `git_log`, `retrieval`; any other name there
 is ignored), plus `build_work_tools(config, interactive=True)`: Trello reads and
-the `propose_*` tools. `git_commit`, `shell_exec`, `code_interpreter`, `repl`,
+the gated writes (work mode on). `git_commit`, `shell_exec`, `code_interpreter`, `repl`,
 `apply_patch`, `file_write`, raw Trello writes, raw `save_mail_draft` and the
 approval tools are filtered out (`test_agent_tool_list_has_no_write_or_exec_tools`).
 The CLI applies its own allowlist on top: only `git_status`, `git_diff`,
-`git_log`, `retrieval`, the Trello read tools and `propose_*` wrappers pass.
+`git_log`, `retrieval`, the Trello read tools and the gated writes pass.
 Tools from any other MCP server are dropped.
 Tools needing a confirmation prompt are refused, not prompted. Tool calls in
-one model turn run one after another (`parallel_tools=False`): the proposal
-store is one SQLite connection, and proposals are also queued under a lock, so
-several `propose_*` calls in a turn are each stored exactly once.
+one model turn run one after another (`parallel_tools=False`).
 
-**Approvals.**
+**Approvals.** Approval is browser-only. Typing `yes <id>` or `no <id>` does
+nothing: the CLI says so and does not send the line to the model.
 
-- Each line you type goes to the approval gate before the model sees it. A
-  line made only of `yes <id>` / `no <id>` decisions is applied and never sent
-  to the model. The CLI then prints each decision and each result next to the
-  stored description.
-- A line that names a stored proposal id (any status) next to yes/no/approve/deny
-  but isn't an exact decision (`yes <id> please`, `approve <id>`, `yes <id>`
-  for an already executed or expired one) prints "I didn't understand that
-  approval; reply exactly `yes <id>` or `no <id>`." It is not sent to the model
-  and approves nothing. A 12-hex number that isn't a proposal id (a phone
-  number, say) is ordinary chat and goes to the model.
-- If you approve an action whose tool isn't loaded this session, the CLI prints
-  `approved but not run (tool unavailable)`. If the tool is loaded but the
-  action could not run (busy database or just expired), it prints
-  `approved but not run (busy/expired — will retry on your next message or
-  expire)`. An action approved earlier but
-  not yet run is run when its tool is available and shown as
-  `ran (approved earlier)`; your line still goes to the model.
-- After every model turn that queued proposals, even one that failed with an
-  error, the CLI prints them from the store between
-  `── pending proposals (from the store) ──` and a closing rule: id, action,
-  exact parameters and expiry, with the `yes`/`no` lines to type. Trust that
-  listing, not the model's reply. Parameters are stored ASCII-only
-  (`json.dumps(ensure_ascii=True)`), so non-ASCII text appears as `\uXXXX`
-  escapes; any remaining control, bidi or zero-width character is shown as
-  `\uNNNN`, never sent to the terminal live. This prevents Trojan-Source-style
-  reordering of what you approve. The approved action still runs with the
-  original values.
+- Run `jarvis serve` in another terminal and open the web app. When a call
+  needs a click, `jarvis work` prints one card, `Approve in the browser (jarvis
+  serve): <description> [w-id]`, and waits. Approve or reject it with the bell
+  in the web app.
+- If `jarvis serve` is not running, the turn does not wait. After it, the CLI
+  lists what was queued, with "Not run yet. It runs after you approve it in the
+  browser, once `jarvis serve` is running."
+- `/pending` lists everything waiting, in the same frame. `/quit` exits; MCP
+  servers are closed on exit.
+- Trust the printed list, not the model's reply. Parameters are shown ASCII-only
+  (non-ASCII text appears as `\uXXXX`), and control, bidi and zero-width
+  characters are never sent to the terminal live, so what you approve cannot be
+  disguised by reordering. The approved action runs with the original values.
 - Model replies are printed with every line prefixed `jarvis> `. ANSI styling
-  and control, bidi and zero-width characters are removed, whitespace runs are
-  collapsed, and each line is capped at 500 characters, so a line cannot wrap
-  into an unprefixed one. A reply line that imitates the CLI listing, meaning
-  it contains the frame header phrase (after Unicode normalisation) or a
-  `yes <id>` / `no <id>` decision, is replaced by
-  `[line removed: imitates the CLI proposal listing]`.
-- `/pending` lists all pending proposals from the store, in the same frame.
-  `/quit` exits; MCP servers are closed on exit.
-- Only what you type counts. The model's replies and tool output are never
-  checked for approvals, so a model or a Trello card saying `yes <id>`
-  approves nothing.
+  and control characters are removed, whitespace is collapsed, and each line is
+  capped at 500 characters. A reply line that imitates the CLI listing is
+  replaced by `[line removed: imitates the CLI proposal listing]`.
+- Nothing the model writes, and no tool output, can approve anything.
 
-**No voice approvals.** `jarvis work` is text only. `jarvis chat --voice`
-exists, but it is the generic chat: it has no approval gate and no
-`propose_*` tools. Approvals always need typed text in `jarvis work`.
+**No voice approvals.** `jarvis work` is text only. `jarvis chat --voice` is the
+generic chat. Approvals always need a click in the browser.
 
 **Daily status:** `~/.openjarvis/.venv-wa/bin/jarvis work status [REPO ...]
 [--hours 24]` prints the section 6 status to stdout. It uses
-`build_work_tools(interactive=False)`, so it loads no write or `propose_*`
+`build_work_tools(interactive=False)`, so it loads no write
 tools (`test_status_subcommand_is_read_only`).
 
 Live check: section 11, checks 5 and 6.
@@ -400,26 +378,27 @@ memory store.
 ## 10. Known gaps
 
 - Nothing has run live: all behaviour is covered by tests with fakes.
-- **Work mode does not gate actions.** It limits where model requests go; its
-  other limitations are listed in section 13.
+- **Work mode gates actions only inside the work-mode paths.** With it on,
+  most tool calls wait for a click in the browser (section 13). With it off,
+  none do. Its limitations are listed in section 13.
 - **No notes, memory-write, reminder or scheduler tools in chat.** The
   `jarvis work` agent has only `git_status`/`git_diff`/`git_log`/`retrieval`,
-  the Trello read tools and the `propose_*` tools. It cannot save notes, write
-  to memory or set reminders (spec goal 5 is not delivered in v1).
+  the Trello read tools and, in work mode, the gated writes. It cannot save
+  notes, write to memory or set reminders (spec goal 5 is not delivered in v1).
 - **Connector content is not in the chat's retrieval store.** Mail, Drive and
   Claude sessions are not indexed into memory: `jarvis connect --sync` only
   prints "Sync not yet implemented in CLI". Only `jarvis work status` reads
   those sources; in chat, `retrieval` searches only what you indexed with
   `jarvis memory index`, so chat cannot answer questions about mail, Drive or
   sessions.
-- **Only `jarvis work` has the approval gate.** The browser UI (`jarvis gui` /
-  `jarvis serve`), `jarvis chat` (including `--voice`), `jarvis ask` and the
-  MCP server have no `propose_*` tools and no typed approvals. Do not give
-  them the Trello MCP config with write tools or `save_mail_draft`. For those
-  entry points the only protection against raw Trello writes is the
-  `include_tools`/`exclude_tools` lists of the `[tools.mcp]` Trello entry:
-  keep both, do not drop them. (Do not rely on `requires_confirmation` for
-  `save_mail_draft`: several entry points auto-approve it, see section 5.)
+- **The approval gate exists only in work mode.** With it off, `jarvis chat`
+  (including `--voice`), `jarvis ask`, the browser UI and the MCP server have no
+  gate. Do not give them the Trello MCP config with write tools or
+  `save_mail_draft`. Without work mode, the only protection against raw Trello
+  writes is the `include_tools`/`exclude_tools` lists of the `[tools.mcp]`
+  Trello entry: keep both, do not drop them. (Do not rely on
+  `requires_confirmation` for `save_mail_draft`: several entry points
+  auto-approve it, see section 5.)
 - **claude.ai export has no CLI command.** `claude_export` is a registered
   connector, but no `jarvis` command drives it and nothing indexes it; use it
   from Python (section 9).
@@ -436,10 +415,10 @@ memory store.
 | # | Steps | Should show |
 |---|---|---|
 | 1 | `jarvis connect gdrive`, edit one Doc and one Sheet, then `jarvis work status --hours 24` (there is no CLI sync into memory, section 10) | The Drive section quotes body text, not just titles |
-| 2 | Add the Trello `servers` entry. In `jarvis work`, ask "list my Trello boards and what is in Doing". Then list the agent's real tools: `~/.openjarvis/.venv-wa/bin/python -c "from openjarvis.core.config import load_config; from openjarvis.cli.work_cmd import agent_tools; from openjarvis.tools.work_assistant_tools import work_store; print(sorted(t.spec.name for t in agent_tools(load_config(), work_store())))"` (with the env exported, section 1) | Real board data. The list holds `git_status`, `git_diff`, `git_log`, `retrieval`, the 18 Trello read tools and `propose_add_card_to_list`, `propose_add_comment`, `propose_move_card`, `propose_save_mail_draft`; no raw Trello write and no `save_mail_draft` |
+| 2 | Add the Trello `servers` entry. In `jarvis work`, ask "list my Trello boards and what is in Doing". Then list the agent's real tools: `~/.openjarvis/.venv-wa/bin/python -c "from openjarvis.core.config import load_config; from openjarvis.cli.work_cmd import agent_tools; print(sorted(t.spec.name for t in agent_tools(load_config())))"` (with the env exported, section 1) | Real board data. The list holds `git_status`, `git_diff`, `git_log`, `retrieval`, the 18 Trello read tools. With work mode on it also holds `add_card_to_list`, `add_comment`, `move_card` and `save_mail_draft`, each behind a click |
 | 3 | `jarvis work`: "what did I change in ~/path/to/repo this week?" (or `jarvis ask --agent orchestrator --tools git_log "..."`) | A `git_log` call and cited commits |
 | 4 | `python scripts/work_assistant/connect_imap.py you@company.in imap.zoho.in`, then `jarvis work status --hours 24` | "IMAP connected"; the mail section lists recent messages; any failing source prints `<source> unavailable: <reason>` |
-| 5 | In `jarvis work`: ask it to comment on a Trello card, read the pending listing, type `yes <id>` | The result printed next to the stored description, and the comment on the card |
+| 5 | In `jarvis work`: ask it to comment on a Trello card, start `jarvis serve`, read the card it prints, approve it in the browser | The comment appears on the card only after the click |
 | 6 | In `jarvis work`: ask it to save a mail draft, approve | The message in the Zoho Drafts folder with the draft flag; nothing sent |
 | 7 | Run `python -m openjarvis.recipes.work_status ~/path/to/repo` from cron/launchd | A sourced summary on stdout at 08:00 weekdays |
 
@@ -465,7 +444,7 @@ memory store.
 - **PII reaches Anthropic unredacted.** The template sets `[security]
   pii_scanner = false`. With the scanner on, the `personal` profile redacts
   email addresses (and other PII) in everything sent to the model, so the model
-  only sees `[REDACTED:email]` and `propose_save_mail_draft` fails with "invalid
+  only sees `[REDACTED:email]` and `save_mail_draft` fails with "invalid
   address". Sending work content to Anthropic is accepted for this assistant;
   the secret scanner (API keys, tokens) and the rest of the profile stay on. If
   you turn the PII scanner back on, mail drafts to real addresses stop working.
@@ -476,8 +455,8 @@ memory store.
   `~/.openjarvis/env`, re-export it, and revoke the old key in the Anthropic
   console. Do the same for the Trello token and Zoho app password.
 - Content from mail, Trello and chats is untrusted: it is delimited as data in
-  the status prompt and cannot approve anything (approvals come only from text
-  you type).
+  the status prompt and cannot approve anything (approvals come only from a click
+  in the browser).
 - **Binary and shared venv.** Use `~/.openjarvis/.venv-wa/bin/jarvis` until the
   shared venv is repaired. The `jarvis` on `PATH` wraps `~/.openjarvis/.venv`,
   which may not contain this checkout's code. To repair it, reinstall this
@@ -488,9 +467,9 @@ memory store.
 ## 13. Work mode
 
 Work mode limits which AI model your content is sent to: Claude, or a model
-running on this machine. It does **not** control what tools do: **approval
-gating of actions is not in place yet** (the typed approvals of `jarvis work`,
-section 7, are separate). Read the limitations below before relying on it.
+running on this machine. It also stops tools from acting on their own: most
+tool calls wait for your click in the browser, and a short list of safe reads
+runs freely. Read the limitations below before relying on it.
 
 ### Switch it on
 
@@ -537,6 +516,77 @@ To check:
   under `OPENJARVIS_HOME`). Paste the same value into the **API key** field on
   the web app's Settings page.
 
+### What waits for a click
+
+With work mode on, every tool call waits for your click unless it is on the
+free list below. This covers writes, shell and code tools, web and browser
+tools, messages and any tool from an MCP server other than the recorded Trello
+reads. Where the model asked from decides what happens next:
+
+- **You are chatting** (the web app chat, or `jarvis work` with `jarvis serve`
+  running): the chat pauses and shows a card. Approve it and the call runs once.
+  It waits up to 5 minutes, then the item stays queued. At most four chats wait
+  at the same time; further ones queue at once.
+- **Nobody is waiting** (scheduled runs, managed agents, channel replies,
+  `jarvis chat`, `jarvis ask`, the MCP server): the call is queued at once and
+  the tool reports "Queued for approval as w-...". The model is told not to
+  retry. The call runs after you approve it, and it runs once with the exact
+  values you were shown.
+
+A call that was approved but cannot finish shows as failed or unknown, with
+advice to check the outside system; it is never run a second time.
+
+### Free reads
+
+These run without a click: `file_read` (never on secret files, see below),
+`git_status`, `git_diff`, `git_log`, `retrieval`, `knowledge_search`,
+`memory_search`, `memory_retrieve`, `calculator`, `think`, `calendar_search`,
+`calendar_upcoming`, `get_pending_actions`, `agent_list`, and the 18 Trello
+read tools from the server named `trello`. `memory_store` is free only while
+you are chatting; from unattended runs it needs a click, so text from a mail or
+card cannot save notes while you are away. A tool is free only if it is the
+real tool of that name, not just a name match.
+
+Secrets are not freely readable. The config file, the env file, keys, tokens,
+connector logins and the app's databases under the config folder refuse
+`file_read` even when reached by another path or a link. Git reads ignore
+settings stored in a repository that could start programs, and refuse to read
+outside the repository you named.
+
+### Where to approve
+
+Run `jarvis serve` and open the web app. Waiting items appear under the bell.
+Approve or reject there. Items have ids that start with `w-`. An approval works
+once and only while the item is still waiting. Typed `yes <id>` replies are
+ignored in work mode. If two MCP servers offer a tool with the same name,
+`jarvis serve` stops at start with a message; add `exclude_tools` to one of
+them.
+
+### Replies
+
+Work mode answers an incoming message only if the sender is listed in the
+config file and the chat is one-to-one:
+
+```toml
+[work]
+enabled = true
+reply_senders = ["slack:U0123ABC", "telegram:123456789"]
+```
+
+Each entry is `<channel>:<sender id>`. Others are ignored (and logged with a
+short hash, never the id). Group chats are ignored. Email and Gmail never get
+automatic replies, because a sender address can be faked. Any tool action a
+reply starts still waits for a click.
+
+### `claude_code` runs
+
+A `claude_code` run needs one click for the whole run, and only from a chat
+where you are waiting; otherwise it expires and you must approve and start it
+again. The card says the run is unobserved, with a full shell and full access
+to this machine: after the click it can act without further clicks. It runs
+without your server API key in its environment. Pause on that card before you
+approve.
+
 ### Refused for now
 
 - Cloud providers other than Claude (OpenAI, Google, OpenRouter, NVIDIA's
@@ -549,8 +599,18 @@ To check:
 
 ### Limitations
 
-- Approvals and action gating are not in place, so keep web search, shell and
-  agent tools off. The config written by plain `jarvis init` enables
+- The Work page and approval cards inside chat are not built yet; for now,
+  approve from the bell. Proactive agent actions need two clicks (approve the
+  proactive item, then the run that carries it out).
+- `jarvis chat` and `jarvis ask` do not resume after you approve: the call
+  queues; it runs after you approve it (while `jarvis serve` is running), but
+  the session has moved on. Reads that a managed agent
+  gets through a wrapper tool also ask. Agent admin routes answer an error
+  with the queued id until approved. The `rlm` agent needs a click per step. A
+  chat that sets its own model does not pause; its calls queue.
+- Keep web search, shell and agent tools off unless you need them: each use
+  needs a click, but a click only shows you the call, not what it will reach.
+  The config written by plain `jarvis init` enables
   `code_interpreter`, `web_search`, `file_read` and `shell_exec` under
   `[tools] enabled`, which overrides `[agent] tools`: remove that list and set
   `[agent] tools` explicitly, as the template does
