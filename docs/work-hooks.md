@@ -153,6 +153,23 @@ exits mid-run, or the tool runner is already shut down), the card reads
 | `tools/proactive_tools.py` | `parse_approval_response` | `work_mode` (typed approvals do nothing in work mode) | `test_secrets.py::test_typed_parser_is_inert_in_work_mode` |
 | `agents/proactive_agent.py` | `ProactiveAgent.run`, routing | `auto_approve_allowed` (work mode: no trivial-tier or `always_approve` auto-approval; `always_deny` still skips) | `test_secrets.py::test_proactive_trivial_tier_not_auto_approved_in_work_mode`, `test_secrets.py::test_always_rule_ignored_in_work_mode` |
 
+## Agent runs and channel replies
+
+Senders are listed in `[work] reply_senders` as `"<channel>:<sender id>"`;
+others get no ack, no reply and no agent run, and are logged with a short hash.
+
+| File | Function | What it calls | Covering test |
+|---|---|---|---|
+| `agents/claude_code.py` | `ClaudeCodeAgent.run`, first line | `work.gate.approve_agent_run` (one click approves the whole unobserved run; it starts only in the waiting caller) | `test_runs_and_replies.py::test_claude_code_run_needs_a_click` |
+| `agents/claude_code.py` | `ClaudeCodeAgent.run`, `subprocess.run` | `env=agent_run_env()` (work mode: no `OPENJARVIS_API_KEY` or server API key) | `test_runs_and_replies.py::test_claude_code_run_gets_no_access_key` |
+| `server/channel_bridge.py` | `ChannelBridge.handle_incoming`, first line | `reply_allowed` (before commands and chat) | `test_runs_and_replies.py::test_unlisted_sender_gets_no_reply` |
+| `channels/slack_daemon.py` | `handle_dm` | `reply_allowed` (before the ack) | `test_runs_and_replies.py::test_slack_dm_and_imessage_handler_check_sender` |
+| `server/agent_manager_routes.py` | iMessage `handler` in `bind_channel` | `reply_allowed` (the bound chat identifier; the daemon passes no sender) | `test_runs_and_replies.py::test_slack_dm_and_imessage_handler_check_sender` |
+| `server/webhook_routes.py` | `_handle_twilio`, first line | `reply_allowed` (before the ack and the direct agent fallback) | `test_runs_and_replies.py::test_twilio_and_sendblue_send_no_ack_to_unlisted` |
+| `server/webhook_routes.py` | `_handle_and_reply` (SendBlue) | `reply_allowed` (before the acks) | `test_runs_and_replies.py::test_twilio_and_sendblue_send_no_ack_to_unlisted` |
+| `system/core.py` | `JarvisSystem.wire_channel`, `_on_channel_message` | `reply_allowed` | `test_runs_and_replies.py::test_system_and_channel_agent_check_sender` |
+| `agents/channel_agent.py` | `ChannelAgent._handle_message` | `reply_allowed` (before the background run) | `test_runs_and_replies.py::test_system_and_channel_agent_check_sender` |
+
 ## Updating from upstream
 
 1. Fetch upstream and merge it into a new branch of the fork, in its own

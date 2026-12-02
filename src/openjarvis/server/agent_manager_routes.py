@@ -22,7 +22,7 @@ from openjarvis.agents.tool_resolver import (
     ensure_registries_populated as _ensure_registries_populated,
 )
 from openjarvis.server.model_capabilities import is_embed_only_model
-from openjarvis.work.policy import WorkModeError
+from openjarvis.work.policy import WorkModeError, reply_allowed
 
 try:
     from fastapi import APIRouter, HTTPException, Request
@@ -1908,6 +1908,8 @@ def create_agent_manager_router(
                                 )
 
                                 def handler(text: str) -> str:
+                                    if not reply_allowed("imessage", identifier):
+                                        return ""
                                     result = agent_inst.run(text)
                                     return result.content or "No results."
 

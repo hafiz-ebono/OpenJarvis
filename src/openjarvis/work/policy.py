@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import logging
 import os
 import subprocess
 from fnmatch import fnmatchcase
@@ -16,6 +18,7 @@ import tomllib
 from openjarvis.core.paths import get_config_dir, get_config_path
 from openjarvis.core.registry import EngineRegistry
 
+logger = logging.getLogger(__name__)
 _LOOPBACK_HOSTS = {"localhost", "127.0.0.1", "::1"}
 LOCAL_STT = "faster-whisper"  # the only speech backends work mode allows
 LOCAL_TTS = "kokoro"
@@ -32,13 +35,18 @@ def work_mode(config: Any = None) -> bool:
     ``OPENJARVIS_CONFIG`` or an explicit path is missing, when the file cannot be
     read or parsed or is a dangling symlink, or when the setting is mistyped.
     """
+    return _work_section(config).get("enabled", False)
+
+
+def _work_section(config: Any = None) -> dict:
+    """The validated ``[work]`` table; ``{}`` only when the default file is missing."""
     env = os.environ.get("OPENJARVIS_CONFIG")
     path = getattr(config, "_config_path", None)
     if not isinstance(path, Path):
         # Unresolved on purpose: resolving would hide that it is a symlink.
         path = Path(env).expanduser() if env else get_config_path()
     try:
-        return _read_setting(path)
+        return _read_section(path)
     except FileNotFoundError as exc:
         # The path as it was given, set by ``load_config``.
         link = getattr(config, "_config_link", None)
@@ -53,7 +61,7 @@ def work_mode(config: Any = None) -> bool:
                 f"Cannot read the work-mode setting: {name} does not exist "
                 "or is a link to a missing file"
             ) from exc
-        return False
+        return {}
 
 
 def refuse_to_drop_work_mode(path: Path) -> None:
@@ -79,6 +87,11 @@ def refuse_to_drop_work_mode(path: Path) -> None:
 
 def _read_setting(path: Path) -> bool:
     """The setting in *path*; ``FileNotFoundError`` is left to the caller."""
+    return _read_section(path).get("enabled", False)
+
+
+def _read_section(path: Path) -> dict:
+    """The validated ``[work]`` table in *path* (``FileNotFoundError`` passes)."""
     try:
         with open(path, "rb") as fh:
             data = tomllib.load(fh)
@@ -94,17 +107,22 @@ def _read_setting(path: Path) -> bool:
                 f"Invalid work-mode setting in {path}: write [work], not [{key}]"
             )
     section = data.get("work", {})
-    if not isinstance(section, dict) or set(section) - {"enabled"}:
+    if not isinstance(section, dict) or set(section) - {"enabled", "reply_senders"}:
         raise WorkModeError(
             f"Invalid work-mode setting in {path}: "
-            "[work] must be a table whose only key is enabled"
+            "[work] must be a table whose only keys are enabled and reply_senders"
         )
-    enabled = section.get("enabled", False)
-    if not isinstance(enabled, bool):
+    if not isinstance(section.get("enabled", False), bool):
         raise WorkModeError(
             f"Invalid work-mode setting in {path}: [work] enabled must be true or false"
         )
-    return enabled
+    senders = section.get("reply_senders", [])
+    if not isinstance(senders, list) or not all(isinstance(x, str) for x in senders):
+        raise WorkModeError(
+            f"Invalid work-mode setting in {path}: [work] reply_senders must be "
+            'a list of "<channel>:<sender id>" strings'
+        )
+    return section
 
 
 def require_cloud_model(model: str) -> None:
@@ -468,3 +486,48 @@ def refuse_all_pending(action_ids: Optional[list]) -> Optional[str]:
     if work_mode() and not action_ids:
         return "Work mode: name the action ids to run."
     return None
+
+
+def reply_senders(config: Any = None) -> frozenset[str]:
+    """``[work] reply_senders``: the ``"<channel>:<sender id>"`` pairs answered."""
+    return frozenset(_work_section(config).get("reply_senders", []))
+
+
+def reply_allowed(channel: str, sender: str, config: Any = None) -> bool:
+    """Whether an inbound message may get any reply or agent run (off: always)."""
+    section = _work_section(config)
+    if not section.get("enabled", False):
+        return True
+    if f"{channel}:{sender}" in section.get("reply_senders", []):
+        return True
+    digest = hashlib.sha256(str(sender).encode()).hexdigest()[:8]
+    logger.warning(
+        "Work mode: ignored a message on %s from an unlisted sender (%s)",
+        channel,
+        digest,
+    )
+    return False
+
+
+def agent_run_env() -> Optional[dict[str, str]]:
+    """Work mode: the environment for an approved agent run, without access keys.
+
+    Drops ``OPENJARVIS_API_KEY`` and any variable holding the ``[server.auth]
+    api_key`` that ``serve`` reads. Work mode off: ``None`` (inherit).
+    """
+    if not work_mode():
+        return None
+    path = get_config_dir() / "config.toml"  # the file prepare_server reads
+    try:
+        with open(path, "rb") as fh:
+            data = tomllib.load(fh)
+    except FileNotFoundError:
+        data = {}
+    except (OSError, ValueError) as exc:
+        raise WorkModeError(f"Cannot read {path}: {exc}") from exc
+    key = _table(_table(data, "server"), "auth").get("api_key")
+    return {
+        k: v
+        for k, v in os.environ.items()
+        if k != "OPENJARVIS_API_KEY" and not (key and v == key)
+    }

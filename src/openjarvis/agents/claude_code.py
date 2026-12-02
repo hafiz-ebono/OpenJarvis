@@ -24,6 +24,8 @@ from openjarvis.core.paths import get_config_dir
 from openjarvis.core.registry import AgentRegistry
 from openjarvis.core.types import ToolResult
 from openjarvis.engine._stubs import InferenceEngine
+from openjarvis.work.gate import approve_agent_run
+from openjarvis.work.policy import agent_run_env
 
 logger = logging.getLogger(__name__)
 
@@ -171,6 +173,7 @@ class ClaudeCodeAgent(BaseAgent):
         Spawns ``node index.mjs``, writes a JSON request to stdin, and
         reads sentinel-delimited JSON output from stdout.
         """
+        approve_agent_run("claude_code", input)
         denied = self._execution_denied_result()
         if denied is not None:
             return denied
@@ -196,6 +199,7 @@ class ClaudeCodeAgent(BaseAgent):
                 capture_output=True,
                 text=True,
                 timeout=self._timeout,
+                env=agent_run_env(),
             )
         except subprocess.TimeoutExpired:
             self._emit_turn_end(turns=1, error=True)

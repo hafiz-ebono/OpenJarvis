@@ -12,6 +12,8 @@ from typing import Any
 from fastapi import APIRouter, Request, Response
 from starlette.responses import PlainTextResponse
 
+from openjarvis.work.policy import reply_allowed
+
 logger = logging.getLogger(__name__)
 
 
@@ -138,6 +140,8 @@ def create_webhook_router(
         )
 
         def _handle_twilio() -> None:
+            if not reply_allowed("twilio", from_number):
+                return
 
             # Send ack via Twilio API
             try:
@@ -409,6 +413,9 @@ def create_webhook_router(
 
         def _handle_and_reply() -> None:
             import threading
+
+            if not reply_allowed("sendblue", from_number):
+                return
 
             lock = _sendblue_queues["_lock"]
 

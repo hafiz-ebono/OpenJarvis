@@ -281,3 +281,47 @@ def finish(
         ap.record(store, approval.item_id, outcome, detail)
     finally:
         store.close()
+
+
+def approve_agent_run(agent: str, task: str) -> None:
+    """Work mode: wait for one click that approves a whole unobserved agent run.
+
+    Returns only when this caller claimed the approved item (recorded ``done``
+    "run started"); otherwise raises :class:`WorkModeError`. A caller that
+    cannot wait, or stops waiting, expires the item: the run never starts later.
+    """
+    if not work_mode():
+        return
+    store = ap.work_store()
+    try:
+        item = ap.queue(
+            store,
+            agent,
+            f"agent_run:{agent}",
+            {"task": task},
+            timeout=0.0,
+            unobserved=True,
+        )
+        waiting = _WAITING.get()
+        if waiting and waiting[0]:
+            waiting[0](item)
+        approval = None
+        if may_wait() and _acquire():
+            try:
+                approval = _wait(store, agent, item.id)
+            finally:
+                _release()
+        if approval is not None and approval.args is not None:
+            ap.record(store, item.id, "done", "run started")
+            return
+        for src in (ap.STATUS_PENDING, ap.STATUS_APPROVED):
+            ap.transition(store, item.id[2:], src, ap.STATUS_EXPIRED, work=True)
+        now = ap.get(store, item.id)
+        state = now.state if now else "missing"
+    finally:
+        store.close()
+    raise WorkModeError(
+        f"Work mode: the {agent} run ({item.id}) was {state} and was not started. "
+        "It starts only while you wait for the click: approve it in the browser "
+        "and start it again."
+    )
