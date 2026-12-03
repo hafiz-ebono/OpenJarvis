@@ -30,8 +30,14 @@ FREE_BUILTINS: dict[str, str] = {
 }
 
 # Free only while a person is chatting (injected text must not persist unseen).
-FREE_WHEN_USER_PRESENT = frozenset({"memory_store"})
 _MEMORY_STORE = "openjarvis.tools.storage_tools:MemoryStoreTool"
+_WORK_TASKS = "openjarvis.tools.work_tasks"
+FREE_WHEN_USER_PRESENT: dict[str, str] = {
+    "memory_store": _MEMORY_STORE,
+    "work_task_list": f"{_WORK_TASKS}:WorkTaskListTool",
+    "work_task_add": f"{_WORK_TASKS}:WorkTaskAddTool",
+    "work_task_update": f"{_WORK_TASKS}:WorkTaskUpdateTool",
+}
 
 TRELLO_SERVER = "trello"
 
@@ -115,7 +121,9 @@ FREE_OPERATIONS: dict[str, str] = {
 }
 
 # Builtins that can be rebuilt from the registry with no live state.
-STATELESS_BUILTINS = frozenset({"save_mail_draft"})
+STATELESS_BUILTINS = frozenset(
+    {"save_mail_draft", "work_task_list", "work_task_add", "work_task_update"}
+)
 
 
 # The builtin match trusts in-process module and class names: spoofing them
@@ -136,7 +144,7 @@ def is_free(tool: BaseTool, *, user_present: bool) -> bool:
     if prov.startswith("mcp:"):
         return prov == f"mcp:{TRELLO_SERVER}:{name}" and name in TRELLO_READ_TOOLS
     if name in FREE_WHEN_USER_PRESENT:
-        return user_present and prov == _MEMORY_STORE
+        return user_present and FREE_WHEN_USER_PRESENT.get(name) == prov
     if FREE_OPERATIONS.get(name) == prov:
         return True
     return FREE_BUILTINS.get(name) == prov

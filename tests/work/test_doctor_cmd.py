@@ -299,6 +299,13 @@ def test_missing_node_warns(home, monkeypatch):
     assert _line(result.output, "npm") == "WARN"
 
 
+def test_doctor_allows_present_only_tools(home, monkeypatch):
+    names = "git_status,memory_store,work_task_list,work_task_add,work_task_update"
+    _config("agent", "tools", names)(home, monkeypatch)
+    result = _doctor(monkeypatch)
+    assert _line(result.output, "tools") == "PASS", result.output
+
+
 def test_tools_override_warns(home, monkeypatch):
     _config("tools", "enabled", "git_status")(home, monkeypatch)
     result = _doctor(monkeypatch)

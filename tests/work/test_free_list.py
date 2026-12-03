@@ -69,6 +69,13 @@ def test_free_builtins_match_their_class():
         assert f"{module}:{cls}" == prov
 
 
+def test_free_when_present_match_their_class():
+    reg = _registered()
+    for name, prov in FREE_WHEN_USER_PRESENT.items():
+        module, cls = reg[name]
+        assert f"{module}:{cls}" == prov
+
+
 @pytest.mark.parametrize(
     "name",
     "db_query memory_manage user_profile_manage skill_manage http_request "

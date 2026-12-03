@@ -26,7 +26,10 @@ WORK_SETTINGS: dict[str, dict[str, object]] = {
     "work": {"enabled": True},
     "engine": {"default": "cloud"},
     "intelligence": {"default_model": "claude-sonnet-5-5"},
-    "agent": {"tools": "git_status,git_diff,git_log,retrieval"},
+    "agent": {
+        "tools": "git_status,git_diff,git_log,retrieval,"
+        "work_task_list,work_task_add,work_task_update"
+    },
     "speech": {"backend": "faster-whisper"},
     "server": {"host": "127.0.0.1"},
     "memory": {"enabled": True},

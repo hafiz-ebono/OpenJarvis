@@ -210,6 +210,8 @@ work mode off.
 | `server/agent_manager_routes.py` | `create_task` (and the module-top `from openjarvis.work import tasks as work_tasks`) | `work.tasks.task_event(..., "added")` on the created task | `test_work_state_route.py::test_task_route_hooks_log_user_activity` (off: `test_work_state_route.py::test_task_route_hooks_noop_when_off`) |
 | `server/agent_manager_routes.py` | `update_task` | `work.tasks.task_event(..., "changed")` on the updated task | `test_work_state_route.py::test_task_route_hooks_log_user_activity` |
 | `server/agent_manager_routes.py` | `delete_task` | `work.tasks.task_event(..., "deleted")` on the task id, before the row is deleted | `test_work_state_route.py::test_task_route_hooks_log_user_activity` |
+| `tools/__init__.py` | `_BUILTIN_TOOL_MODULES` | adds `"work_tasks"` (registers `work_task_list`, `work_task_add`, `work_task_update` from `tools/work_tasks.py`; they refuse with work mode off) | `test_task_tools.py::test_task_tools_module_is_registered` (off: `test_task_tools.py::test_task_tools_refuse_when_work_off`) |
+| `security/capabilities.py` | `DEFAULT_TOOL_CAPABILITIES` | inventory rows `work_task_list: MEMORY_READ`, `work_task_add` and `work_task_update: MEMORY_WRITE` | `tests/security/test_capabilities.py::TestCapabilityPolicy::test_every_registered_builtin_has_an_explicit_inventory_entry` |
 
 ## Updating from upstream
 

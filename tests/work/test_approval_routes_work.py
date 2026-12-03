@@ -248,9 +248,15 @@ def test_stateless_builtin_resolves_from_registry(env):
 
 def test_stateless_builtins_take_no_sandbox_args():
     import openjarvis.tools  # noqa: F401  (registers builtins)
+    from openjarvis.tools import work_tasks
     from openjarvis.tools.mail_draft import SaveMailDraftTool
 
-    classes = {"save_mail_draft": SaveMailDraftTool}
+    classes = {
+        "save_mail_draft": SaveMailDraftTool,
+        "work_task_list": work_tasks.WorkTaskListTool,
+        "work_task_add": work_tasks.WorkTaskAddTool,
+        "work_task_update": work_tasks.WorkTaskUpdateTool,
+    }
     assert set(classes) == set(free_list.STATELESS_BUILTINS)
     for cls in classes.values():
         params = list(inspect.signature(cls.__init__).parameters.values())[1:]

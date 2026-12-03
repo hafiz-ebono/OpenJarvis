@@ -23,7 +23,7 @@ import openjarvis
 from openjarvis.core.paths import get_config_dir, get_config_path
 from openjarvis.work import sources as src
 from openjarvis.work.files import WORK_SETTINGS, config_target, env_path, read_env
-from openjarvis.work.free_list import FREE_BUILTINS
+from openjarvis.work.free_list import FREE_BUILTINS, FREE_WHEN_USER_PRESENT
 from openjarvis.work.policy import work_mode
 
 STATIC_INDEX = Path(openjarvis.__file__).parent / "server" / "static" / "index.html"
@@ -240,7 +240,8 @@ def run_checks(
 
     agent_tools = [t.strip() for t in config.agent.tools.split(",") if t.strip()]
     override = [t.strip() for t in config.tools.enabled.split(",") if t.strip()]
-    extra = sorted({t for t in agent_tools + override if t not in FREE_BUILTINS})
+    free = FREE_BUILTINS.keys() | FREE_WHEN_USER_PRESENT.keys()
+    extra = sorted({t for t in agent_tools + override if t not in free})
     if extra:
         add(Check("tools", "WARN", f"ask for approval: {', '.join(extra)}"))
     else:

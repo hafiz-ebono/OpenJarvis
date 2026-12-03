@@ -36,13 +36,18 @@ from openjarvis.tools.approval_store import ApprovalStore
 from openjarvis.tools.work_assistant_tools import (
     GATED_TRELLO_WRITES,
     MAIL_DRAFT_TOOL,
+    TASK_TOOLS,
     TRELLO_READ_TOOLS,
     build_work_tools,
     close_mcp_clients,
     work_store,
 )
 from openjarvis.work import approvals as ap
-from openjarvis.work.free_list import TRELLO_SERVER, provenance
+from openjarvis.work.free_list import (
+    FREE_WHEN_USER_PRESENT,
+    TRELLO_SERVER,
+    provenance,
+)
 from openjarvis.work.gate import user_waiting
 from openjarvis.work.policy import local_urlopen
 
@@ -50,7 +55,8 @@ AGENT = "orchestrator"  # function-calling loop; the cloud engine maps tools nat
 ALLOWED = set(READ_ONLY_EXTRAS) | TRELLO_READ_TOOLS
 # Writes allowed by where they came from, never by name alone.
 ALLOWED_WRITES = {f"mcp:{TRELLO_SERVER}:{n}" for n in GATED_TRELLO_WRITES} | {
-    "openjarvis.tools.mail_draft:SaveMailDraftTool"
+    "openjarvis.tools.mail_draft:SaveMailDraftTool",
+    *(FREE_WHEN_USER_PRESENT[n] for n in TASK_TOOLS),
 }
 FRAME = "── pending approvals (from the store) ──"
 FRAME_END = "─" * len(FRAME)
@@ -116,7 +122,7 @@ def _agent_safe(tools: list) -> list:
         for t in tools
         if t.spec.name in ALLOWED
         or (
-            t.spec.name in (*GATED_TRELLO_WRITES, MAIL_DRAFT_TOOL)
+            t.spec.name in (*GATED_TRELLO_WRITES, MAIL_DRAFT_TOOL, *TASK_TOOLS)
             and provenance(t) in ALLOWED_WRITES
         )
     ]

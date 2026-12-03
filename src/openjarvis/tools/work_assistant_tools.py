@@ -9,7 +9,8 @@
 * In interactive mode with work mode on, a small allow-list of raw Trello
   writes, discovered by a second loader call that reuses the trello server
   entry with include/exclude swapped, plus ``save_mail_draft`` when that tool
-  is registered. Each write call waits in the work approval gate
+  is registered, and the work task tools (free while a person chats). Each
+  other write call waits in the work approval gate
   (``openjarvis.work.gate``) for a click in the browser. Work mode off, or a
   non-interactive run (daily status), never loads writes.
 
@@ -29,7 +30,10 @@ from openjarvis.core.config import resolve_mcp_servers
 from openjarvis.core.paths import get_config_dir
 from openjarvis.core.registry import ToolRegistry
 from openjarvis.mcp.loader import load_mcp_tools_from_config
-from openjarvis.tools import mail_draft  # noqa: F401  (registers save_mail_draft)
+from openjarvis.tools import (
+    mail_draft,  # noqa: F401  (registers save_mail_draft)
+    work_tasks,  # noqa: F401  (registers work_task_*)
+)
 from openjarvis.tools._stubs import BaseTool
 from openjarvis.work.approvals import work_store  # noqa: F401  (re-export)
 from openjarvis.work.free_list import TRELLO_READ_TOOLS, TRELLO_SERVER
@@ -38,6 +42,8 @@ from openjarvis.work.policy import work_mode
 logger = logging.getLogger(__name__)
 
 MAIL_DRAFT_TOOL = "save_mail_draft"
+# Free while a person chats; gated otherwise (work.free_list).
+TASK_TOOLS = ("work_task_list", "work_task_add", "work_task_update")
 
 # Trello writes the agent may ask for (create card, move card, comment).
 GATED_TRELLO_WRITES = ("add_card_to_list", "move_card", "add_comment")
@@ -137,6 +143,7 @@ def build_work_tools(config: Any, *, interactive: bool) -> list[BaseTool]:
         tools += [t for t in found if t.spec.name in GATED_TRELLO_WRITES]
     if ToolRegistry.contains(MAIL_DRAFT_TOOL):
         tools.append(ToolRegistry.create(MAIL_DRAFT_TOOL))
+    tools += [ToolRegistry.create(n) for n in TASK_TOOLS if ToolRegistry.contains(n)]
     return tools
 
 
