@@ -109,7 +109,7 @@ def run_start(
 ) -> int:
     from openjarvis.core.config import load_config
     from openjarvis.recipes.work_status import load_work_env
-    from openjarvis.work import doctor
+    from openjarvis.work import doctor, sources
     from openjarvis.work.policy import prepare_server
 
     load_work_env()
@@ -119,6 +119,8 @@ def run_start(
         click.echo("Work mode is off; run uv run jarvis work setup")
         return 1
     prepare_server(config)  # WorkModeError (no access key) stops here
+    # Before doctor, which fails while an off source is still indexed.
+    sources.purge_off_sources()
     failed = [
         c.name
         for c in doctor.run_checks(config, folder_was_loose=was_loose)

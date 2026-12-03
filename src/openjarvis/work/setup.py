@@ -17,7 +17,7 @@ import click
 
 from openjarvis.work import sources as src
 from openjarvis.work.files import (
-    MAIL_SETTINGS,
+    UNREDACTED,
     WORK_SETTINGS,
     config_target,
     env_path,
@@ -25,14 +25,12 @@ from openjarvis.work.files import (
     read_env,
     remove_mcp_server,
     secure_existing,
-    upsert_mcp_server,
     write_config,
     write_env,
 )
 from openjarvis.work.free_list import TRELLO_SERVER
 from openjarvis.work.policy import WorkModeError
 
-UNREDACTED = "Mail on: work content including addresses goes to Anthropic unredacted"
 NEXT = "Next: uv run jarvis work doctor, then uv run jarvis work start"
 
 
@@ -120,10 +118,18 @@ def run_setup(
     tests: list[Callable[[], tuple[bool, str]]] = []
 
     def use(label: str, default: bool) -> bool:
-        return click.confirm(f"Use {label} (read-only)?", default=default)
+        return click.confirm(f"Use {label}?", default=default)
 
     def on(name: str) -> bool:
-        return prev.get(name) == "read"
+        return prev.get(name, "off") != "off"
+
+    def mode(name: str, what: str) -> str:
+        """Second step (S4-R12), mail and Trello only."""
+        propose = click.confirm(
+            f"Let the assistant propose {what}? Each one waits for your click.",
+            default=prev.get(name) == "propose",
+        )
+        return "propose" if propose else "read"
 
     mail = use("mail", on("mail"))
     if mail:
@@ -137,10 +143,9 @@ def run_setup(
         else:
             click.echo("No mail address given, so mail stays off.")
             mail = False
-    choices["mail"] = "read" if mail else "off"
+    choices["mail"] = mode("mail", "drafts") if mail else "off"
 
     trello = use("Trello", on("trello"))
-    choices["trello"] = "read" if trello else "off"
     if trello:
         key = _secret("Trello API key", bool(saved.get("TRELLO_API_KEY")))
         token = _secret("Trello token", bool(saved.get("TRELLO_TOKEN")))
@@ -151,6 +156,7 @@ def run_setup(
         key = key or saved.get("TRELLO_API_KEY", "")
         token = token or saved.get("TRELLO_TOKEN", "")
         tests.append(lambda: _result(testers.trello(key, token)))
+    choices["trello"] = mode("trello", "card changes") if trello else "off"
 
     gdrive = use("Google Drive", on("gdrive"))
     if gdrive:
@@ -187,14 +193,15 @@ def run_setup(
         tests.append(lambda: _result(testers.claude_sessions()))
 
     # (4) Plan the config change and ask before touching an existing file.
-    settings = dict(WORK_SETTINGS, **(MAIL_SETTINGS if mail else {}))
+    existing = src.current_tools(plan_config(target, {})[0])
+    settings = {
+        **WORK_SETTINGS,
+        **src.mode_settings(src.modes_of(choices), existing),
+    }
     doc, changes = plan_config(target, settings)
-    if trello:
-        mcp_changed = upsert_mcp_server(doc, src.trello_mcp_entry())
-    else:
-        mcp_changed = remove_mcp_server(doc, TRELLO_SERVER)
-        if any(saved.get(n) for n in src.TRELLO_ENV):
-            click.echo(f"Trello is off; its keys remain in {env_file}.")
+    mcp_changed = src.apply_trello(doc, choices["trello"])
+    if not trello and any(saved.get(n) for n in src.TRELLO_ENV):
+        click.echo(f"Trello is off; its keys remain in {env_file}.")
     if mail:
         click.echo(UNREDACTED)
     write_cfg = bool(changes or mcp_changed)
@@ -205,7 +212,8 @@ def run_setup(
         for change in changes:
             click.echo(f"  {change.key}: {_show(change.old)} -> {_show(change.new)}")
         if mcp_changed:
-            what = "read-only trello entry" if trello else "trello entry removed"
+            state = choices["trello"]
+            what = f"trello entry ({state})" if trello else "trello entry removed"
             click.echo(f"  tools.mcp.servers: {what}")
         if not yes and not click.confirm(
             "Apply these changes? A backup is kept.", default=False
@@ -237,6 +245,9 @@ def run_setup(
         else:
             click.echo(f"FAIL {name}: {message} (setup continues)")
     src.write_sources(choices)
+    removed = src.purge_off_sources()
+    if removed:
+        click.echo(f"Removed {removed} indexed items of sources that are off.")
 
     # (7) Summary.
     on_list = [k for k, v in choices.items() if v and v != "off"]

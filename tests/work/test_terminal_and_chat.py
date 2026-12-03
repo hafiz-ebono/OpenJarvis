@@ -351,6 +351,10 @@ def test_build_work_tools_has_no_wrappers(work_on, tmp_path, fake_mcp):
     from openjarvis.tools import work_assistant_tools as wat
 
     importlib.reload(mail_draft)  # registries are cleared per test
+    # Writes are offered only for sources set to propose (stage 4).
+    (tmp_path / "work-sources.toml").write_text(
+        'mail = "propose"\ntrello = "propose"\n'
+    )
     tools = wat.build_work_tools(_trello_config(tmp_path), interactive=True)
     by_name = {t.spec.name: t for t in tools}
     writes = set(wat.GATED_TRELLO_WRITES)

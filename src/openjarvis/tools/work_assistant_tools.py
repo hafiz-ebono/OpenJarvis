@@ -135,13 +135,15 @@ def build_work_tools(config: Any, *, interactive: bool) -> list[BaseTool]:
     if not interactive or not work_mode():
         return tools
 
-    entry = _trello_write_entry(mcp_cfg)
+    from openjarvis.work.sources import proposes  # lazy: sources imports us
+
+    entry = _trello_write_entry(mcp_cfg) if proposes("trello") else None
     if entry:
         found, _ = load_mcp_tools_from_config(
             SimpleNamespace(enabled=True, servers=[entry])
         )
         tools += [t for t in found if t.spec.name in GATED_TRELLO_WRITES]
-    if ToolRegistry.contains(MAIL_DRAFT_TOOL):
+    if proposes("mail") and ToolRegistry.contains(MAIL_DRAFT_TOOL):
         tools.append(ToolRegistry.create(MAIL_DRAFT_TOOL))
     tools += [ToolRegistry.create(n) for n in TASK_TOOLS if ToolRegistry.contains(n)]
     return tools

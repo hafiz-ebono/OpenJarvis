@@ -8,12 +8,14 @@ from __future__ import annotations
 
 import http.client
 import imaplib
+import json
 import os
 import urllib.error
 import urllib.request
+from collections.abc import MutableMapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Optional
+from typing import TYPE_CHECKING, Any, Optional
 
 import tomlkit
 import tomllib
@@ -21,9 +23,25 @@ import tomllib
 from openjarvis.connectors.oauth import run_connector_oauth
 from openjarvis.core.paths import get_config_dir
 from openjarvis.security.file_utils import secure_write_text
-from openjarvis.work.files import _refuse_symlink, env_path, read_env
+from openjarvis.work.files import (
+    MAIL_SETTINGS,
+    UNREDACTED,
+    WORK_SETTINGS,
+    _plain,
+    _refuse_symlink,
+    config_target,
+    env_path,
+    plan_config,
+    read_env,
+    remove_mcp_server,
+    upsert_mcp_server,
+    write_config,
+)
 from openjarvis.work.free_list import TRELLO_READ_TOOLS, TRELLO_SERVER
 from openjarvis.work.policy import WorkModeError, work_mode
+
+if TYPE_CHECKING:
+    from openjarvis.connectors.store import KnowledgeStore
 
 SOURCES = ("mail", "trello", "gdrive", "folders", "repos", "claude_sessions")
 _MODE_SOURCES = ("mail", "trello", "gdrive", "claude_sessions")
@@ -116,13 +134,22 @@ def source_modes(config: Any = None) -> dict[str, str]:
     """
     if not work_mode(config):
         return dict.fromkeys(SOURCES, "read")
-    choices = read_sources()
+    return modes_of(read_sources())
+
+
+def modes_of(choices: dict) -> dict[str, str]:
+    """The mode of every source in *choices* (a missing key is ``off``)."""
     return {
         n: ("read" if choices.get(n) else "off")
         if n in LIST_SOURCES
         else choices.get(n, "off")
         for n in SOURCES
     }
+
+
+def proposes(name: str) -> bool:
+    """True when source *name* is ``propose`` (work mode on; a bad file raises)."""
+    return source_modes()[name] == "propose"
 
 
 def _source_of(connector_id: str) -> Optional[str]:
@@ -240,13 +267,18 @@ def check_trello(api_key: str, token: str, opener=None) -> SourceResult:
     return SourceResult("trello", True, "Trello key and token work.")
 
 
-def trello_mcp_entry() -> dict:
-    """The read-only ``trello`` MCP server entry for ``[tools.mcp] servers``."""
+def trello_mcp_entry(mode: str = "read") -> dict:
+    """The ``trello`` MCP server entry: reads, plus the gated writes for propose."""
+    from openjarvis.tools.work_assistant_tools import GATED_TRELLO_WRITES
+
+    tools = sorted(TRELLO_READ_TOOLS)
+    if mode == "propose":
+        tools += GATED_TRELLO_WRITES
     return {
         "name": TRELLO_SERVER,
         "command": "npx",
         "args": ["-y", TRELLO_PACKAGE],
-        "include_tools": sorted(TRELLO_READ_TOOLS),
+        "include_tools": tools,
     }
 
 
@@ -354,8 +386,199 @@ def status(name: str, choices: dict, *, live: bool = False) -> SourceResult:
     return check_claude_sessions()
 
 
+# -- switching a mode (S4-R4, S4-R5, S4-R11) -------------------------------------
+
+KNOWLEDGE_TOOL = "knowledge_search"
+CLAUDE_MEM = "claude-mem-observer-sessions"  # observer logs, indexed before Task 4
+RESTART = (
+    "Restart the server (uv run jarvis work start) to apply tool changes; "
+    "a running server keeps its current tools until then."
+)
+TOOLS_OVERRIDE = "[tools] enabled overrides [agent] tools; remove it or edit it by hand"
+
+
+def agent_tools(modes: dict[str, str], existing: str) -> str:
+    """``[agent] tools`` for *modes*; names in *existing* no source owns stay."""
+    from openjarvis.tools.work_assistant_tools import (
+        GATED_TRELLO_WRITES,
+        MAIL_DRAFT_TOOL,
+    )
+
+    def on(name: str) -> bool:
+        return modes.get(name, "off") != "off"
+
+    names = str(WORK_SETTINGS["agent"]["tools"]).split(",")
+    if any(on(n) for n in INDEX_SOURCES):
+        names.append(KNOWLEDGE_TOOL)
+    if on("trello"):
+        names += sorted(TRELLO_READ_TOOLS)
+    if modes.get("trello") == "propose":
+        names += GATED_TRELLO_WRITES
+    if modes.get("mail") == "propose":
+        names.append(MAIL_DRAFT_TOOL)
+    owned = {KNOWLEDGE_TOOL, MAIL_DRAFT_TOOL, *TRELLO_READ_TOOLS, *GATED_TRELLO_WRITES}
+    extras = [n.strip() for n in existing.split(",")]
+    names += [n for n in extras if n and n not in owned]
+    return ",".join(dict.fromkeys(names))
+
+
+def mode_settings(
+    modes: dict[str, str], existing_tools: str
+) -> dict[str, dict[str, object]]:
+    """Settings for *modes*; the mail settings only when mail is on."""
+    settings: dict[str, dict[str, object]] = {
+        "agent": {"tools": agent_tools(modes, existing_tools)}
+    }
+    if modes.get("mail", "off") != "off":
+        settings.update(MAIL_SETTINGS)
+    return settings
+
+
+def current_tools(doc: Any) -> str:
+    """``[agent] tools`` of a parsed config, as one comma-separated string."""
+    agent = doc.get("agent")
+    value = _plain(agent.get("tools")) if isinstance(agent, MutableMapping) else None
+    if isinstance(value, list):
+        return ",".join(str(v) for v in value)
+    return value if isinstance(value, str) else ""
+
+
+def apply_trello(doc: Any, mode: str) -> bool:
+    """Add, update or remove the ``trello`` MCP entry; True if *doc* changed."""
+    if mode == "off":
+        return remove_mcp_server(doc, TRELLO_SERVER)
+    return upsert_mcp_server(doc, trello_mcp_entry(mode))
+
+
+def purge_off_sources(
+    *, store: KnowledgeStore | None = None, state_db: str = ""
+) -> int:
+    """Remove indexed content of every off source; returns the chunks removed.
+
+    Resets the checkpoints of the source's connectors, then deletes its chunks
+    with ``secure_delete`` on, merges the FTS index and truncates the WAL, so
+    the text is not left in free pages, old FTS segments or the WAL. Also drops
+    claude-mem observer rows. Idempotent; a no-op with work mode off. The
+    default DBs are the ones sync writes; a missing one is not created.
+    """
+    if not work_mode():
+        return 0
+    from openjarvis.connectors import sync_engine
+    from openjarvis.core import config as core_config
+
+    modes = source_modes()
+    off = [s for s in INDEX_SOURCES if modes[s] == "off"]
+    state = (
+        Path(state_db)
+        if state_db
+        else sync_engine.DEFAULT_CONFIG_DIR / ("sync_state.db")
+    )
+    if off and state.exists():
+        # Checkpoints only: the engine never touches its pipeline here.
+        with sync_engine.SyncEngine(None, state_db=str(state)) as engine:  # type: ignore[arg-type]
+            for name in off:
+                for connector_id in CONNECTORS[name]:
+                    engine.reset_checkpoint(connector_id)
+    own = store is None
+    if own:
+        from openjarvis.connectors.store import KnowledgeStore
+
+        path = core_config.DEFAULT_CONFIG_DIR / "knowledge.db"
+        if not path.exists():
+            return 0
+        store = KnowledgeStore(db_path=path)
+    try:
+        conn = store._conn  # ponytail: the store has no secure-delete API
+        conn.execute("PRAGMA secure_delete=ON")  # before the deletes, to scrub
+        removed = store.delete_by_sources(n for s in off for n in INDEX_SOURCES[s])
+        cur = conn.execute(
+            "DELETE FROM knowledge_chunks WHERE source = 'claude_sessions' "
+            "AND title LIKE ?",
+            (f"%{CLAUDE_MEM}%",),
+        )
+        conn.commit()
+        removed += cur.rowcount
+        if removed:
+            conn.execute("INSERT INTO knowledge_fts(knowledge_fts) VALUES('optimize')")
+            conn.commit()
+            # ponytail: a reader holding the WAL (a running server) can leave
+            # frames until its next checkpoint; the next purge retries.
+            conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+    finally:
+        if own:
+            store.close()
+    return removed
+
+
+def set_mode(name: str, mode: str, *, purge=purge_off_sources) -> list[str]:
+    """Switch source *name* to *mode*; returns the lines to print (S4-R11).
+
+    Everything is checked before anything is written. The config is backed up
+    and rewritten only when it changes; the purge runs every time.
+    """
+    import click
+
+    if not work_mode():
+        raise click.ClickException("Work mode is off; run uv run jarvis work setup")
+    if name not in SOURCES:
+        raise click.ClickException(f"Unknown source: {name}")
+    if mode not in MODES:
+        raise click.ClickException(f"Mode must be one of: {', '.join(MODES)}")
+    if name in LIST_SOURCES and mode != "off":
+        raise click.ClickException(
+            f"{name} is a list of paths; set paths with uv run jarvis work setup"
+        )
+    if mode == "propose" and name not in PROPOSE_SOURCES:
+        raise click.ClickException(f"{name} can only be off or read")
+    prev = read_sources()
+    choices = {**prev, name: [] if name in LIST_SOURCES else mode}
+    old, new = modes_of(prev), modes_of(choices)
+
+    target = config_target()
+    doc, _ = plan_config(target, {})
+    tools = doc.get("tools")
+    if isinstance(tools, MutableMapping) and _plain(tools.get("enabled")):
+        raise click.ClickException(TOOLS_OVERRIDE)
+    doc, changes = plan_config(target, mode_settings(new, current_tools(doc)))
+    trello_changed = apply_trello(doc, new["trello"])
+
+    lines: list[str] = []
+    if changes or trello_changed:
+        lines.append(RESTART)
+    if old[name] != new[name]:
+        lines.append(f"{name}: {old[name]} -> {new[name]}")
+    if changes or trello_changed:
+        backup = write_config(target, doc)
+        lines.append(f"Config written: {target}")
+        if backup:
+            lines.append(f"Backup: {backup}")
+        for c in changes:
+            lines.append(f"  {c.key}: {json.dumps(c.old)} -> {json.dumps(c.new)}")
+        if trello_changed:
+            what = "removed" if new["trello"] == "off" else f"({new['trello']})"
+            lines.append(f"  tools.mcp.servers: trello entry {what}")
+    if choices != prev:
+        write_sources(choices)
+    if old["mail"] == "off" and new["mail"] != "off":
+        lines.append(UNREDACTED)
+    removed = purge()
+    if removed:
+        lines.append(f"Removed {removed} indexed items of sources that are off.")
+    return lines
+
+
 __all__ = [
     "CONNECTORS",
+    "RESTART",
+    "TOOLS_OVERRIDE",
+    "agent_tools",
+    "apply_trello",
+    "current_tools",
+    "mode_settings",
+    "modes_of",
+    "proposes",
+    "purge_off_sources",
+    "set_mode",
     "DEFAULT_HOST",
     "INDEX_SOURCES",
     "LIST_SOURCES",

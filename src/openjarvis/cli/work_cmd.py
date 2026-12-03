@@ -49,7 +49,8 @@ from openjarvis.work.free_list import (
     provenance,
 )
 from openjarvis.work.gate import user_waiting
-from openjarvis.work.policy import local_urlopen
+from openjarvis.work.policy import local_urlopen, work_mode
+from openjarvis.work.sources import MODES, SOURCES
 
 AGENT = "orchestrator"  # function-calling loop; the cloud engine maps tools natively
 ALLOWED = set(READ_ONLY_EXTRAS) | TRELLO_READ_TOOLS
@@ -387,6 +388,25 @@ def start(port: int | None, no_browser: bool) -> None:
     from openjarvis.work import start as work_start
 
     sys.exit(work_start.run_start(port=port, open_browser=not no_browser))
+
+
+@work.command("sources")
+@click.argument("name", required=False, type=click.Choice(SOURCES))
+@click.argument("mode", required=False, type=click.Choice(MODES))
+def sources_cmd(name: str | None, mode: str | None) -> None:
+    """List the work sources, or switch one: off, read or propose."""
+    from openjarvis.work import sources as work_sources
+
+    if name and not mode:
+        raise click.UsageError("Give a mode too: off, read or propose.")
+    if not name:
+        if not work_mode():
+            raise click.ClickException("Work mode is off; run uv run jarvis work setup")
+        for source, current in work_sources.source_modes().items():
+            click.echo(f"{source}: {current}")
+        return
+    for line in work_sources.set_mode(name, mode) or [f"{name} is already {mode}."]:
+        click.echo(line)
 
 
 __all__ = ["agent_tools", "run_loop", "work"]

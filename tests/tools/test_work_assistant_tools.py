@@ -48,6 +48,10 @@ class Fake(BaseTool):
 def env(tmp_path, monkeypatch):
     """Work mode on; fake MCP loader serving every Trello tool, honouring filters."""
     (tmp_path / "config.toml").write_text("[work]\nenabled = true\n")
+    # Writes are offered only for sources set to propose (stage 4).
+    (tmp_path / "work-sources.toml").write_text(
+        'mail = "propose"\ntrello = "propose"\n'
+    )
     monkeypatch.setenv("OPENJARVIS_HOME", str(tmp_path))
     monkeypatch.setenv("OPENJARVIS_CONFIG", str(tmp_path / "config.toml"))
     calls: list[dict] = []

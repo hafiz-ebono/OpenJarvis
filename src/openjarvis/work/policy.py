@@ -546,11 +546,22 @@ def _secret_files() -> list[Path]:
     return files
 
 
+# ClaudeSessionsConnector's default root; unreadable while that source is off.
+CLAUDE_SESSIONS_ROOT = "~/.claude/projects"
+
+
+def _sessions_off() -> bool:
+    from openjarvis.work.sources import source_modes  # sources imports us
+
+    return source_modes()["claude_sessions"] == "off"
+
+
 def is_work_secret(path: Path) -> bool:
     """Work mode: *path*, any link on the way, or its target is a secret.
 
     Secrets: keys, tokens and databases under the config dir, the config file,
-    the vault key, the MCP servers file, and this process's own files.
+    the vault key, the MCP servers file, and this process's own files. The
+    Claude sessions folder too, while that source is off.
     """
     if not work_mode():
         return False
@@ -563,9 +574,12 @@ def is_work_secret(path: Path) -> bool:
     # also catches other names for the same file: links, aliases, hard links.
     exact = {_norm(p) for p in named}
     ids = {i for p in named if (i := _ident(p))}
+    sessions = _norm(Path(CLAUDE_SESSIONS_ROOT).expanduser())
     for candidate in _paths_for_policy(Path(path)):
         p = _norm(candidate)
         if p in exact or any(p == d or p.startswith(d + "/") for d in _PROCESS_DIRS):
+            return True
+        if (p == sessions or p.startswith(sessions + "/")) and _sessions_off():
             return True
         if _ident(candidate) in ids:
             return True

@@ -119,8 +119,8 @@ def test_no_secret_in_output_or_logs(fake_home, caplog):
     caplog.set_level(logging.DEBUG)
     text = (
         f"{SENTINEL}\n"
-        f"y\nme@example.invalid\n\n{IMAP_PW}\n"  # mail
-        f"y\n{TRELLO_KEY}\n{TRELLO_TOKEN}\n"  # trello
+        f"y\nme@example.invalid\n\n{IMAP_PW}\nn\n"  # mail, no propose
+        f"y\n{TRELLO_KEY}\n{TRELLO_TOKEN}\nn\n"  # trello, no propose
         f"y\nclient-id\n{GOOGLE_SECRET}\n"  # gdrive
         "n\nn\nn\n"
     )
@@ -155,7 +155,7 @@ def test_existing_config_needs_confirmation(fake_home, caplog):
 
 
 def test_setup_twice_changes_nothing_second_time(fake_home, caplog):
-    answers = "n\ny\n{}\n{}\nn\nn\nn\nn\n"
+    answers = "n\ny\n{}\n{}\nn\nn\nn\nn\nn\n"
     first = _run([], f"{SENTINEL}\n" + answers.format(TRELLO_KEY, TRELLO_TOKEN))
     assert first.exit_code == 0, first.output
     env_before = env_path().read_bytes()
@@ -180,8 +180,8 @@ def test_failing_source_does_not_abort(fake_home, caplog):
     )
     text = (
         f"{SENTINEL}\n"
-        f"y\nme@example.invalid\n\n{IMAP_PW}\n"
-        f"y\n{TRELLO_KEY}\n{TRELLO_TOKEN}\n"
+        f"y\nme@example.invalid\n\n{IMAP_PW}\nn\n"
+        f"y\n{TRELLO_KEY}\n{TRELLO_TOKEN}\nn\n"
         f"y\nclient-id\n{GOOGLE_SECRET}\n"
         "y\n/no/such/folder\nn\nn\n"
     )
@@ -227,7 +227,7 @@ def test_invalid_work_setting_stops(fake_home, caplog):
 
 
 def test_trello_entry_added_on_first_run(fake_home, caplog):
-    text = f"{SENTINEL}\nn\ny\n{TRELLO_KEY}\n{TRELLO_TOKEN}\nn\nn\nn\nn\n"
+    text = f"{SENTINEL}\nn\ny\n{TRELLO_KEY}\n{TRELLO_TOKEN}\nn\nn\nn\nn\nn\n"
     result = _run([], text)
     assert result.exit_code == 0, result.output
     mcp = tomlkit.parse(get_config_path().read_text())["tools"]["mcp"]
@@ -239,7 +239,7 @@ def test_trello_entry_added_on_first_run(fake_home, caplog):
 
 
 def test_pii_scanner_only_with_mail(fake_home, tmp_path, monkeypatch, caplog):
-    text = f"{SENTINEL}\ny\nme@example.invalid\n\n{IMAP_PW}\n" + "n\n" * 5
+    text = f"{SENTINEL}\ny\nme@example.invalid\n\n{IMAP_PW}\n" + "n\n" * 6
     result = _run([], text)
     assert result.exit_code == 0, result.output
     doc = tomlkit.parse(get_config_path().read_text())
@@ -306,7 +306,7 @@ def test_new_access_key_flag_rotates(fake_home, caplog):
 
 
 def test_trello_off_after_on_removes_server(fake_home, caplog):
-    on = f"{SENTINEL}\nn\ny\n{TRELLO_KEY}\n{TRELLO_TOKEN}\nn\nn\nn\nn\n"
+    on = f"{SENTINEL}\nn\ny\n{TRELLO_KEY}\n{TRELLO_TOKEN}\nn\nn\nn\nn\nn\n"
     assert _run([], on).exit_code == 0
     path = get_config_path()
     path.write_text("# mine\n" + path.read_text())
@@ -323,7 +323,7 @@ def test_trello_off_after_on_removes_server(fake_home, caplog):
 
 
 def test_trello_off_declined_keeps_server(fake_home, caplog):
-    on = f"{SENTINEL}\nn\ny\n{TRELLO_KEY}\n{TRELLO_TOKEN}\nn\nn\nn\nn\n"
+    on = f"{SENTINEL}\nn\ny\n{TRELLO_KEY}\n{TRELLO_TOKEN}\nn\nn\nn\nn\nn\n"
     assert _run([], on).exit_code == 0
     before = get_config_path().read_bytes()
     result = _run([], f"\n{ALL_OFF}n\n")
@@ -336,7 +336,7 @@ def test_rerun_keeps_saved_mail_and_drive_login(fake_home, monkeypatch, caplog):
     from openjarvis.work import sources
 
     first = (
-        f"{SENTINEL}\ny\nme@example.invalid\n\n{IMAP_PW}\nn\n"
+        f"{SENTINEL}\ny\nme@example.invalid\n\n{IMAP_PW}\nn\nn\n"
         f"y\nclient-id\n{GOOGLE_SECRET}\nn\nn\nn\n"
     )
     assert _run([], first).exit_code == 0
@@ -349,7 +349,7 @@ def test_rerun_keeps_saved_mail_and_drive_login(fake_home, monkeypatch, caplog):
     monkeypatch.setattr(sources, "status", offline)
     fake = FakeTesters()
     # Empty address and client id: keep the saved logins, no secret prompts.
-    result = _run([], "\ny\n\nn\ny\n\nn\nn\nn\n", fake)
+    result = _run([], "\ny\n\nn\nn\ny\n\nn\nn\nn\n", fake)
     assert result.exit_code == 0, result.output
     assert "App password" not in result.output
     assert "Google client secret" not in result.output

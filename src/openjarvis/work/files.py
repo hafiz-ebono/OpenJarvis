@@ -38,6 +38,7 @@ WORK_SETTINGS: dict[str, dict[str, object]] = {
 }
 # Merged only when the mail source is on: drafts need real recipient addresses.
 MAIL_SETTINGS: dict[str, dict[str, object]] = {"security": {"pii_scanner": False}}
+UNREDACTED = "Mail on: work content including addresses goes to Anthropic unredacted"
 
 
 @dataclass(frozen=True)
