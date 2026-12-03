@@ -10,7 +10,7 @@ import re
 import subprocess
 from fnmatch import fnmatchcase
 from pathlib import Path
-from typing import Any, Callable, Optional
+from typing import Any, Callable, Optional, Sequence
 from urllib.parse import urlsplit
 from urllib.request import ProxyHandler, Request, build_opener, urlopen
 
@@ -142,6 +142,33 @@ def refusal_response(exc: WorkModeError) -> Any:
 
     error = {"message": str(exc), "type": "invalid_request_error", "code": "work_mode"}
     return JSONResponse({"error": error}, status_code=400)
+
+
+_GOOGLE_AUTH = "https://www.googleapis.com/auth/"
+# userinfo.* are how Google echoes "email"/"profile" in a token's granted scope.
+GOOGLE_READ_SCOPES_OK = frozenset(
+    ("openid", "email", "profile")
+    + (_GOOGLE_AUTH + "userinfo.email", _GOOGLE_AUTH + "userinfo.profile")
+)
+_GOOGLE_TO_READ = {
+    _GOOGLE_AUTH + "calendar": _GOOGLE_AUTH + "calendar.readonly",
+    _GOOGLE_AUTH + "gmail.modify": _GOOGLE_AUTH + "gmail.readonly",
+}
+
+
+def google_scope_is_read_only(scope: str) -> bool:
+    """Whether a Google *scope* grants no changes (an allowlist)."""
+    return scope in GOOGLE_READ_SCOPES_OK or bool(
+        re.fullmatch(re.escape(_GOOGLE_AUTH) + r"[a-z0-9_.]+\.readonly", scope)
+    )
+
+
+def consent_scopes(provider: str, scopes: Sequence[str]) -> list[str]:
+    """The scopes to ask for: read-only Google ones in work mode, else unchanged."""
+    if provider != "google" or not work_mode():
+        return list(scopes)
+    mapped = (_GOOGLE_TO_READ.get(s, s) for s in scopes)
+    return list(dict.fromkeys(s for s in mapped if google_scope_is_read_only(s)))
 
 
 def refuse_in_work_mode(feature: str) -> None:

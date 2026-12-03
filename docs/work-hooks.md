@@ -210,6 +210,24 @@ acts.
 | `connectors/sync_engine.py` | `SyncEngine.sync`, after `connector_id` is read | `work.sources.sync_allowed` (raises `SourceOffError` before any checkpoint write; an invalid sources file raises `WorkModeError`) | `test_source_modes.py::test_sync_refused_when_off`, `test_source_modes.py::test_unmapped_connectors_refused_in_work_mode`, `test_source_modes.py::test_invalid_file_stops_sync`, `test_source_modes.py::test_unreadable_work_setting_stops_sync` (off: `test_source_modes.py::test_unmapped_connectors_sync_when_work_off`) |
 | `tools/digest_collect.py` | `DigestCollectTool.execute`, first lines of the source loop | `work.sources.source_enabled` (an off source, or a connector that is no work source, is skipped with `Connector '<id>' is off`) | `test_source_modes.py::test_digest_collect_skips_off_source`, `test_source_modes.py::test_digest_collect_skips_unmapped_in_work_mode` (off: `test_source_modes.py::test_digest_collect_work_off_unchanged`) |
 
+## Google sign-in
+
+In work mode a Google consent URL asks only for read-only scopes
+(`consent_scopes`: `calendar` and `gmail.modify` become their `.readonly`
+forms, anything not read-only is dropped), and the Gmail channel, which needs
+`gmail.modify` to send, is refused. The granted `scope` is saved with the token
+(data only, also with work mode off) so doctor can warn about a broad one.
+Strava, Spotify and other providers are unchanged. With work mode off the
+scopes are unchanged.
+
+| File | Function | What it calls | Covering test |
+|---|---|---|---|
+| `connectors/oauth.py` | `build_google_auth_url` (every connector's `auth_url()`) | `consent_scopes` | `test_google_scopes.py::test_auth_url_is_read_only` |
+| `connectors/oauth.py` | `run_connector_oauth` | `consent_scopes`, plus the `scope` payload key | `test_google_scopes.py::test_connector_oauth_is_read_only`, `test_google_scopes.py::test_granted_scope_saved` |
+| `server/connectors_router.py` | `oauth_start` | `consent_scopes` | `test_google_scopes.py::test_router_oauth_start_is_read_only` (off: `test_google_scopes.py::test_router_oauth_start_work_off_unchanged`) |
+| `server/connectors_router.py` | `oauth_callback` | `scope` payload key | `test_google_scopes.py::test_granted_scope_saved_by_router` |
+| `channels/gmail.py` | `GmailChannel.connect`, first line | `refuse_in_work_mode("gmail channel")` | `test_google_scopes.py::test_gmail_channel_refused_in_work_mode` (off: `test_google_scopes.py::test_gmail_channel_work_off_passes_guard`) |
+
 ## Work page
 
 Task changes made through the upstream task routes are logged to the work

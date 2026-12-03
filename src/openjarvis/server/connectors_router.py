@@ -752,6 +752,7 @@ def create_connectors_router():
             get_client_credentials,
             get_provider_for_connector,
         )
+        from openjarvis.work.policy import consent_scopes
 
         _ensure_connectors_registered()
         if not ConnectorRegistry.contains(connector_id):
@@ -778,7 +779,7 @@ def create_connectors_router():
             "client_id": client_id,
             "redirect_uri": callback_url,
             "response_type": "code",
-            "scope": " ".join(provider.scopes),
+            "scope": " ".join(consent_scopes(provider.name, provider.scopes)),
             **provider.extra_auth_params,
         }
         auth_url = f"{provider.auth_endpoint}?{urlencode(params)}"
@@ -863,6 +864,7 @@ def create_connectors_router():
             "expires_in": tokens.get("expires_in", 3600),
             "client_id": client_id,
             "client_secret": client_secret,
+            "scope": tokens.get("scope", ""),
         }
 
         for filename in provider.credential_files:
