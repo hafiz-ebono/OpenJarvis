@@ -15,6 +15,7 @@ from typing import Any, Optional
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 
+from openjarvis.core.events import EventType
 from openjarvis.tools.approval_store import (
     STATUS_APPROVED,
     STATUS_DENIED,
@@ -154,3 +155,6 @@ def mount(app: Any) -> None:
     runner.sweep_approved()
     # FastAPI keeps startup handlers on the router (app.add_event_handler is gone).
     app.router.add_event_handler("startup", brief.start_clock)
+    bus = getattr(app.state, "bus", None)
+    if bus is not None:  # memory saves are listed in activity
+        bus.subscribe(EventType.TOOL_CALL_END, brief.on_tool_end)

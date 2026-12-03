@@ -267,9 +267,14 @@ option and could write a file; fixed on this branch, see
 `test_git_log_is_read_only_and_capped`).
 
 **Read-only by default.** The template sets `[agent] tools =
-"git_status,git_diff,git_log,retrieval,work_task_list,work_task_add,work_task_update"`.
+"git_status,git_diff,git_log,retrieval,work_task_list,work_task_add,work_task_update,memory_store,memory_search,memory_retrieve"`.
 The three `work_task_*` tools list, add and change the Work page's tasks; they
 run freely only while a person is chatting and otherwise wait for approval.
+`memory_store`, `memory_search` and `memory_retrieve` save and find notes in the
+local memory store (`memory.db`); a save is free the same way and is listed in
+activity as "Saved a note" (never the note text). Every memory backend is
+local; `test_notes.py::test_memory_stays_local` fails if one is added
+unclassified.
 `git_commit`, `shell_exec`,
 `code_interpreter`, `repl`, `apply_patch` and `file_write` stay disabled in this
 assistant; `tests/core/test_work_assistant_config.py` checks that. Precedence is
@@ -482,10 +487,11 @@ memory store.
 - **Work mode gates actions only inside the work-mode paths.** With it on,
   most tool calls wait for a click in the browser (section 13). With it off,
   none do. Its limitations are listed in section 13.
-- **No notes, memory-write, reminder or scheduler tools in chat.** The
+- **No reminder or scheduler tools in chat.** Notes are saved and searched in
+  the web chat with the local memory tools (section 5). The terminal
   `jarvis work` agent has only `git_status`/`git_diff`/`git_log`/`retrieval`,
-  the Trello read tools and, in work mode, the gated writes. It cannot save
-  notes, write to memory or set reminders (spec goal 5 is not delivered in v1).
+  the Trello read tools and, in work mode, the gated writes. Neither can set
+  reminders.
 - **Connector content is not in the chat's retrieval store.** Mail, Drive and
   Claude sessions are not indexed into memory: `jarvis connect --sync` only
   prints "Sync not yet implemented in CLI". Only `jarvis work status` reads
@@ -813,7 +819,7 @@ approve.
   `code_interpreter`, `web_search`, `file_read` and `shell_exec` under
   `[tools] enabled`, which overrides `[agent] tools`: remove that list and set
   `[agent] tools` explicitly, as the template does
-  (`tools = "git_status,git_diff,git_log,retrieval,work_task_list,work_task_add,work_task_update"`). With neither set,
+  (`tools = "git_status,git_diff,git_log,retrieval,work_task_list,work_task_add,work_task_update,memory_store,memory_search,memory_retrieve"`). With neither set,
   `jarvis serve` falls back to `think`, `calculator` and `web_search`.
 - Web search, HTTP, browser, channel, shell, MCP and code execution tools
   (`code_interpreter`, `repl`) can still send content out if you enable them.

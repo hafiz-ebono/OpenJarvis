@@ -28,7 +28,8 @@ WORK_SETTINGS: dict[str, dict[str, object]] = {
     "intelligence": {"default_model": "claude-sonnet-5-5"},
     "agent": {
         "tools": "git_status,git_diff,git_log,retrieval,"
-        "work_task_list,work_task_add,work_task_update"
+        "work_task_list,work_task_add,work_task_update,"
+        "memory_store,memory_search,memory_retrieve"
     },
     "speech": {"backend": "faster-whisper"},
     "server": {"host": "127.0.0.1"},

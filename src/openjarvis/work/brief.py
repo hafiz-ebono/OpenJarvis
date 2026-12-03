@@ -289,6 +289,21 @@ def clock_tick(now: Optional[datetime] = None) -> bool:
     return False
 
 
+def on_tool_end(event: Any) -> None:
+    """Bus listener: list a successful note save in activity. Never raises.
+
+    Only the fact is logged, never the note text.
+    """
+    try:
+        data = event.data or {}
+        if data.get("tool") == "memory_store" and data.get("success") is True:
+            log("assistant", "note", "Saved a note")
+    except WorkModeError as exc:  # unreadable setting: nothing logged, not "off"
+        logger.warning("Note save not listed in activity: %s", exc.message)
+    except Exception as exc:  # an observer must not break the tool call
+        logger.warning("Note save not listed in activity (%s)", type(exc).__name__)
+
+
 def _clock_loop() -> None:
     while not _stop.wait(CLOCK_SECONDS):
         try:
