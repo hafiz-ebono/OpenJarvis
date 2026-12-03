@@ -736,8 +736,8 @@ chat the assistant can list, add and change the same tasks with
 `work_task_list`, `work_task_add` and `work_task_update`. These are free only
 while you are chatting; in scheduled, channel and other unattended runs each
 call waits for a click (see "What waits for a click"). With work mode off they
-refuse and touch nothing. Tasks linked to Trello cards are not part of this,
-and the page has no "Ask the assistant" button yet.
+refuse and touch nothing. Tasks linked to Trello cards are not part of this.
+Each task card has an **Ask** button (see "Daily help").
 
 **Chat cards.** While a chat is streaming, the approvals the assistant is
 waiting on appear as cards under the reply, with the same exact content and
@@ -787,11 +787,47 @@ approve.
   including `OLLAMA_HOST`), Ollama cloud models (names ending `-cloud` or
   `:cloud`), and the `exo` engine, which spreads inference to other machines.
 
+### Daily help
+
+**Run brief.** The Work page has a brief panel. **Run brief** collects the
+sources that are on (mail, Trello, Drive, Claude chat history) and has one
+model call (Claude or this machine, no tools) write a short summary; sources
+that are off are left out, and with every source off there is no model call.
+One brief runs at a time. Set a daily time (HH:MM) in the panel; it saves when
+you leave the box or press Save. The daily time works only while the server is
+running: a time missed while it was down runs once at the next start that day,
+and a time-zone change applies after a restart. The brief is kept in
+`work-brief.json` in the config folder (owner-only). If that file is unreadable
+the brief panel shows an error and nothing else on the page is affected.
+
+**Follow-ups.** Tasks with a due date appear as follow-ups in the panel. **Ask**
+(on a follow-up or any task card) fills the chat box with a prompt about it;
+you press Send. Nothing is sent for you.
+
+**Notes.** In chat, say "remember ..." or "find my note about ...". Notes are
+stored locally in `memory.db`, using the local memory tools (`memory_store`,
+`memory_search`, `memory_retrieve`). Saving is free only while a person is in
+the chat; in scheduled or other unattended runs it queues for a click. A note save waiting for your click can be approved only until the server
+restarts; after that, ask again. Memory stays on this machine: the dense memory
+backend's embedder must be local in work mode (remote embedders are refused). Configs
+made before this stage get the notes tools after `uv run jarvis work setup`.
+Saved notes add a line "Saved a note" (never the text) to the activity feed.
+
+**Voice.** Voice goes only to your OpenJarvis server and runs there locally
+(the first use downloads the local models). `audio_transcribe` with OpenAI is
+refused in work mode. The digest's voice step needs a click in work mode.
+
 ### Limitations
 
 - Proactive calendar and mail actions are unavailable in work mode.
 - A sync already running when a source is switched off finishes, and its
   content is purged at the next start.
+- The brief collects from the sources, so each run costs the same as a status
+  run (D-R1: an enabled source is read in full on every run, with no cached
+  snapshot to skip unchanged data). The brief keeps no follow-up snapshot: due
+  follow-ups are read from the task list each time the page loads.
+- Notes saved from the terminal `jarvis work` are not in the activity feed
+  (only the web app chat is observed).
 - Chat approval cards come from one server-wide waiting list, so two chats
   streaming at once (for example in two tabs) each show the other's waiting
   cards. Approving from either place is safe: the second click reads

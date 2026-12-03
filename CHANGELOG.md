@@ -30,6 +30,15 @@ the browser in with a one-time link, so the access key is never in a URL. In
 work mode the update check is off. See the Quick start in
 `docs/work-assistant.md`.
 
+**Daily help** — the Work page has a brief panel: Run brief summarizes the
+sources that are on (Claude or a local model, no tools, one run at a time; no
+model call when every source is off) and an optional daily time runs it while
+the server is up. Tasks with a due date show as follow-ups, and Ask fills the
+chat box for you to send. Chat notes ("remember ...") use the local memory
+tools; saving is free only with a person present. Voice stays local (tested).
+New routes: `POST /v1/work/brief`, `PUT /v1/work/brief/schedule`. See
+`docs/work-assistant.md` section 13 ("Daily help") and `docs/work-hooks.md`.
+
 **Work page** — with work mode on, the web app has a Work page: waiting
 approvals with their exact content, project progress, a task board (to do,
 in progress, waiting, done), recent activity and source health. Chat shows the
