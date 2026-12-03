@@ -583,6 +583,11 @@ To check:
 - Speech uses `faster-whisper` to transcribe and `kokoro` to speak; the speech
   routes refuse other backends. Both must be installed for voice to work.
 - Usage analytics are off.
+- Only the sources chosen in `work-sources.toml` (mail, Google Drive, Claude
+  sessions) are synced into the knowledge index or collected for digests;
+  every other connector is refused. The Apple Calendar read tools
+  (`calendar_search`, `calendar_upcoming`) stay free reads of the local
+  calendar.
 - **`jarvis serve` needs an API key.** Set `OPENJARVIS_API_KEY=<a long random
   string>` in `~/.openjarvis/env` (or `[server.auth] api_key` in `config.toml`
   under `OPENJARVIS_HOME`). Paste the same value into the **API key** field on

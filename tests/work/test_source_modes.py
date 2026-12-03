@@ -94,10 +94,28 @@ def test_sync_refused_when_off(work_on, engine):
     assert calls == ["gdrive"]
 
 
-def test_unmapped_connectors_untouched(work_on, engine):
+def test_unmapped_connectors_refused_in_work_mode(work_on, engine):
+    calls = []
+    _write('mail = "read"\n')
+    with pytest.raises(SourceOffError) as err:
+        engine.sync(_fake("slack", calls)())
+    assert str(err.value) == "slack is not a work source"
+    assert calls == []
+    assert engine.get_checkpoint("slack") is None
+
+
+def test_unmapped_connectors_sync_when_work_off(work_off, engine):
     calls = []
     engine.sync(_fake("slack", calls)())
     assert calls == ["slack"]
+
+
+def test_unreadable_work_setting_stops_sync(work_on, engine):
+    calls = []
+    work_on.write_text("[work\n")
+    with pytest.raises(WorkModeError):
+        engine.sync(_fake("slack", calls)())
+    assert calls == []
 
 
 def test_invalid_file_stops_sync(work_on, engine):
@@ -108,12 +126,10 @@ def test_invalid_file_stops_sync(work_on, engine):
     assert calls == []
 
 
-def _digest(calls):
+def _digest(calls, cid="gdrive"):
     with patch.object(ConnectorRegistry, "contains", return_value=True):
-        with patch.object(
-            ConnectorRegistry, "get", return_value=_fake("gdrive", calls)
-        ):
-            return DigestCollectTool().execute(sources=["gdrive"])
+        with patch.object(ConnectorRegistry, "get", return_value=_fake(cid, calls)):
+            return DigestCollectTool().execute(sources=[cid])
 
 
 def test_digest_collect_skips_off_source(work_on):
@@ -129,3 +145,11 @@ def test_digest_collect_work_off_unchanged(work_off):
     _write('gdrive = "off"\n')
     _digest(calls)
     assert calls == ["gdrive"]
+
+
+def test_digest_collect_skips_unmapped_in_work_mode(work_on):
+    calls = []
+    _write('mail = "read"\n')
+    result = _digest(calls, "slack")
+    assert calls == []
+    assert "Connector 'slack' is off" in result.content

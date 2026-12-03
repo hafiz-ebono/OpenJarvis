@@ -202,12 +202,13 @@ exists only when work mode is on and `start` launched the server.
 
 Each work source is `off`, `read` or `propose` in `work-sources.toml`. Mail,
 Drive and Claude sessions connectors are refused while their source is off;
-other connectors are untouched. With work mode off neither hook acts.
+other connectors are refused in work mode. With work mode off neither hook
+acts.
 
 | File | Function | What it calls | Covering test |
 |---|---|---|---|
-| `connectors/sync_engine.py` | `SyncEngine.sync`, after `connector_id` is read | `work.sources.sync_allowed` (raises `SourceOffError` before any checkpoint write; an invalid sources file raises `WorkModeError`) | `test_source_modes.py::test_sync_refused_when_off`, `test_source_modes.py::test_invalid_file_stops_sync` (off: `test_source_modes.py::test_work_off_means_unrestricted`) |
-| `tools/digest_collect.py` | `DigestCollectTool.execute`, first lines of the source loop | `work.sources.source_enabled` (an off source is skipped with `Connector '<id>' is off`) | `test_source_modes.py::test_digest_collect_skips_off_source` (off: `test_source_modes.py::test_digest_collect_work_off_unchanged`) |
+| `connectors/sync_engine.py` | `SyncEngine.sync`, after `connector_id` is read | `work.sources.sync_allowed` (raises `SourceOffError` before any checkpoint write; an invalid sources file raises `WorkModeError`) | `test_source_modes.py::test_sync_refused_when_off`, `test_source_modes.py::test_unmapped_connectors_refused_in_work_mode`, `test_source_modes.py::test_invalid_file_stops_sync`, `test_source_modes.py::test_unreadable_work_setting_stops_sync` (off: `test_source_modes.py::test_unmapped_connectors_sync_when_work_off`) |
+| `tools/digest_collect.py` | `DigestCollectTool.execute`, first lines of the source loop | `work.sources.source_enabled` (an off source, or a connector that is no work source, is skipped with `Connector '<id>' is off`) | `test_source_modes.py::test_digest_collect_skips_off_source`, `test_source_modes.py::test_digest_collect_skips_unmapped_in_work_mode` (off: `test_source_modes.py::test_digest_collect_work_off_unchanged`) |
 
 ## Work page
 

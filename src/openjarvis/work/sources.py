@@ -130,18 +130,26 @@ def _source_of(connector_id: str) -> Optional[str]:
 
 
 def source_enabled(connector_id: str) -> bool:
-    """False only in work mode, for a mapped connector whose source is off."""
+    """Work mode off: True. On: only a mapped connector whose source is on.
+
+    ``work_mode`` raises ``WorkModeError`` on an unreadable setting.
+    """
+    if not work_mode():
+        return True
     name = _source_of(connector_id)
-    return name is None or source_modes()[name] != "off"
+    return name is not None and source_modes()[name] != "off"
 
 
 def sync_allowed(connector_id: str) -> None:
-    """Refuse a sync of an off source, before any checkpoint write."""
-    if not source_enabled(connector_id):
-        name = _source_of(connector_id)
-        raise SourceOffError(
-            f"{name} is off in work mode (uv run jarvis work sources {name} read)"
-        )
+    """Refuse a sync that is not a chosen work source, before any checkpoint write."""
+    if source_enabled(connector_id):
+        return
+    name = _source_of(connector_id)
+    if name is None:
+        raise SourceOffError(f"{connector_id} is not a work source")
+    raise SourceOffError(
+        f"{name} is off in work mode (uv run jarvis work sources {name} read)"
+    )
 
 
 # -- mail ---------------------------------------------------------------------
