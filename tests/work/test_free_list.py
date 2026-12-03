@@ -76,6 +76,21 @@ def test_free_when_present_match_their_class():
         assert f"{module}:{cls}" == prov
 
 
+def test_present_only_tools_gate_spoofs():
+    import importlib
+
+    reg = _registered()
+    for name in FREE_WHEN_USER_PRESENT:
+        module, cls_name = reg[name]
+        real = getattr(importlib.import_module(module), cls_name)
+        assert is_free(real(), user_present=True), name
+        assert not is_free(real(), user_present=False), name
+        spoof = type("Spoof", (real,), {})
+        assert not is_free(spoof(), user_present=True), name
+        for server in ("trello", "other", ""):
+            assert not is_free(_mcp(name, server), user_present=True), name
+
+
 @pytest.mark.parametrize(
     "name",
     "db_query memory_manage user_profile_manage skill_manage http_request "
