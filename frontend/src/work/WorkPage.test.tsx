@@ -4,11 +4,18 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 
 vi.mock('../lib/store', () => ({ useAppStore: { getState: () => ({}) } }));
-vi.mock('./api', async (orig) => ({ ...(await orig<typeof import('./api')>()), decideWork: vi.fn() }));
+const { enabled } = vi.hoisted(() => ({ enabled: vi.fn() }));
+vi.mock('./api', async (orig) => ({
+  ...(await orig<typeof import('./api')>()),
+  decideWork: vi.fn(),
+  workEnabled: enabled,
+}));
+vi.mock('sonner', () => ({ toast: { error: vi.fn() } }));
 
 import type { WorkApproval, WorkState, WorkTask } from './api';
-import { ApprovalCard } from './ApprovalCard';
-import { WorkView } from './WorkPage';
+import { ApprovalCard, decisionResult } from './ApprovalCard';
+import { pollEveryMs } from './logic';
+import { tabVisible, WorkView, workNavItem, workNotice } from './WorkPage';
 
 const state: WorkState = {
   agent_id: 'a1',
@@ -78,6 +85,33 @@ describe('WorkView', () => {
 describe('hooks', () => {
   it('hooks present', () => {
     expect(sidebarSrc).toContain('useWorkNav()');
-    expect(appSrc).toContain('path="work"');
+    expect(sidebarSrc).toContain('...(workNav ? [workNav] : [])');
+    expect(appSrc).toContain('<Route path="work" element={<WorkPage />} />');
+  });
+});
+
+describe('work off and retry', () => {
+  it('work off shows the notice and hides the nav entry', async () => {
+    expect(workNotice(false)).toBe('Work mode is off.');
+    expect(workNotice('unreadable')).toContain('unreadable');
+    enabled.mockResolvedValue(false);
+    expect(await workNavItem()).toBeNull();
+    enabled.mockResolvedValue('unreadable');
+    expect(await workNavItem()).toBeNull();
+    enabled.mockResolvedValue(true);
+    expect((await workNavItem())?.path).toBe('/work');
+  });
+  it('busy leaves the buttons usable, final results lock them', () => {
+    expect(decisionResult('busy')).toEqual({ label: 'Busy, try again', final: false });
+    expect(decisionResult('approved').final).toBe(true);
+    expect(decisionResult('expired')).toEqual({ label: 'Already expired', final: true });
+  });
+  it('polling stops while the tab is hidden', () => {
+    vi.stubGlobal('document', { visibilityState: 'hidden' });
+    expect(tabVisible()).toBe(false);
+    expect(pollEveryMs({ enabled: true, active: tabVisible(), ms: 5000 })).toBeNull();
+    vi.stubGlobal('document', { visibilityState: 'visible' });
+    expect(pollEveryMs({ enabled: true, active: tabVisible(), ms: 5000 })).toBe(5000);
+    vi.unstubAllGlobals();
   });
 });

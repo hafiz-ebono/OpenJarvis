@@ -15,29 +15,42 @@ const LABEL: Record<string, string> = {
   busy: 'Busy, try again',
 };
 
+// Busy is retryable, so only the other results lock the buttons.
+export function decisionResult(status: string): { label: string; final: boolean } {
+  return { label: LABEL[status] ?? `Already ${status}`, final: status !== 'busy' };
+}
+
+// The words a card shows after a click; a network error reads as busy.
+export async function decideLabel(id: string, approve: boolean): Promise<string> {
+  try {
+    const r = await decideWork(id, approve);
+    return LABEL[r.status] ?? `Already ${r.status}`;
+  } catch {
+    return LABEL.busy;
+  }
+}
+
 export function ApprovalCard({
   item,
   until,
+  result: shown,
   onDecided,
 }: {
   item: WorkApproval;
   until?: string;
-  onDecided: (id: string) => void;
+  result?: string;
+  onDecided: (id: string, result: string) => void;
 }) {
   const [sending, setSending] = useState(false);
-  const [result, setResult] = useState<string | null>(null);
+  const [own, setOwn] = useState<string | null>(null);
+  const result = shown ?? own;
 
   const decide = async (approve: boolean) => {
     setSending(true);
-    try {
-      const r = await decideWork(item.id, approve);
-      setResult(LABEL[r.status] ?? `Already ${r.status}`);
-      if (r.status !== 'busy') onDecided(item.id);
-    } catch {
-      setResult('Busy, try again');
-    } finally {
-      setSending(false);
-    }
+    const label = await decideLabel(item.id, approve);
+    setOwn(label);
+    setSending(false);
+    if (label !== LABEL.busy) onDecided(item.id, label);
   };
 
   return (
@@ -58,7 +71,8 @@ export function ApprovalCard({
       )}
       <div className="flex items-center gap-2">
         <button
-          disabled={sending || result !== null}
+          disabled={sending || (result !== null && result !== LABEL.busy)}
+          aria-label={`Approve ${item.action_type}`}
           onClick={() => decide(true)}
           className="px-3 py-1.5 rounded-lg text-xs font-medium cursor-pointer"
           style={btn}
@@ -66,7 +80,8 @@ export function ApprovalCard({
           Approve
         </button>
         <button
-          disabled={sending || result !== null}
+          disabled={sending || (result !== null && result !== LABEL.busy)}
+          aria-label={`Reject ${item.action_type}`}
           onClick={() => decide(false)}
           className="px-3 py-1.5 rounded-lg text-xs font-medium cursor-pointer"
           style={btn}

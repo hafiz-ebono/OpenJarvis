@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Briefcase } from 'lucide-react';
+import { toast } from 'sonner';
 import { fetchPendingApprovals } from '../lib/api';
 import {
   addTask,
@@ -61,9 +62,9 @@ function AddForm({ onAdd }: { onAdd: (d: string, project: string, due?: string) 
         e.currentTarget.reset();
       }}
     >
-      <input name="description" placeholder="Description" className="px-2 py-1 text-sm rounded-lg flex-1" style={card} />
-      <input name="project" placeholder="Project" className="px-2 py-1 text-sm rounded-lg" style={card} />
-      <input name="due" type="date" className="px-2 py-1 text-sm rounded-lg" style={card} />
+      <input aria-label="Task description" name="description" placeholder="Description" className="px-2 py-1 text-sm rounded-lg flex-1" style={card} />
+      <input aria-label="Task project" name="project" placeholder="Project" className="px-2 py-1 text-sm rounded-lg" style={card} />
+      <input aria-label="Task due date" name="due" type="date" className="px-2 py-1 text-sm rounded-lg" style={card} />
       <button type="submit" className="px-3 py-1 rounded-lg text-xs font-medium cursor-pointer" style={btn}>
         Add task
       </button>
@@ -133,6 +134,7 @@ export function WorkView(props: {
                       {MOVES.filter((m) => m.to !== c).map((m) => (
                         <button
                           key={m.to}
+                          aria-label={`${m.label}: ${t.description}`}
                           onClick={() => props.onStatus(t.id, m.to)}
                           className="px-2 py-0.5 rounded text-xs cursor-pointer"
                           style={btn}
@@ -182,7 +184,21 @@ export function WorkView(props: {
   );
 }
 
+const NAV = { path: '/work', icon: Briefcase, label: 'Work' } as const;
 const POLL_MS = 5000;
+
+export const tabVisible = () => typeof document === 'undefined' || document.visibilityState !== 'hidden';
+
+export function workNotice(enabled: boolean | 'unreadable' | null): string | null {
+  if (enabled === 'unreadable') return 'Work mode setting is unreadable (run `uv run jarvis work doctor`)';
+  return enabled === false ? 'Work mode is off.' : null;
+}
+
+export async function workNavItem() {
+  return (await workEnabled()) === true ? NAV : null;
+}
+
+const errText = (e: unknown) => (e instanceof Error ? e.message : 'Something went wrong');
 
 export function WorkPage() {
   const [enabled, setEnabled] = useState<boolean | 'unreadable' | null>(null);
@@ -192,7 +208,18 @@ export function WorkPage() {
   const [sources, setSources] = useState<SourceHealth[] | null>(null);
   const [sourcesError, setSourcesError] = useState<string>();
 
+  const [visible, setVisible] = useState(tabVisible);
+  const busy = useRef(false);
+
+  useEffect(() => {
+    const on = () => setVisible(tabVisible());
+    document.addEventListener('visibilitychange', on);
+    return () => document.removeEventListener('visibilitychange', on);
+  }, []);
+
   const refresh = useCallback(async () => {
+    if (busy.current) return;
+    busy.current = true;
     try {
       const s = await fetchWorkState();
       if (!s) return setEnabled(false);
@@ -210,8 +237,11 @@ export function WorkPage() {
       setApprovals(a);
       setSources(h.r);
       setSourcesError(h.err);
-    } catch {
-      // Transient failure: keep what is shown; the next poll retries.
+    } catch (e) {
+      if (e instanceof WorkSettingError) setEnabled('unreadable');
+      // Otherwise transient: keep what is shown; the next poll retries.
+    } finally {
+      busy.current = false;
     }
   }, []);
 
@@ -219,16 +249,15 @@ export function WorkPage() {
     workEnabled().then(setEnabled);
   }, []);
   useEffect(() => {
-    const ms = pollEveryMs({ enabled: enabled === true, active: true, ms: POLL_MS });
+    const ms = pollEveryMs({ enabled: enabled === true, active: visible, ms: POLL_MS });
     if (ms === null) return;
     refresh();
     const t = setInterval(refresh, ms);
     return () => clearInterval(t);
-  }, [enabled, refresh]);
+  }, [enabled, visible, refresh]);
 
-  if (enabled === 'unreadable')
-    return <p className="p-6 text-sm">Work mode setting is unreadable (run `uv run jarvis work doctor`)</p>;
-  if (enabled === false) return <p className="p-6 text-sm">Work mode is off.</p>;
+  const notice = workNotice(enabled);
+  if (notice) return <p className="p-6 text-sm">{notice}</p>;
   if (!state) return <p className="p-6 text-sm">Loading...</p>;
   const agent = state.agent_id;
   return (
@@ -239,11 +268,11 @@ export function WorkPage() {
       sources={sources}
       sourcesError={sourcesError}
       onAdd={async (d, p, due) => {
-        if (agent) await addTask(agent, d, p, due).catch(() => {});
+        if (agent) await addTask(agent, d, p, due).catch((e) => toast.error(errText(e)));
         refresh();
       }}
       onStatus={async (id, s) => {
-        if (agent) await setTaskStatus(agent, id, s).catch(() => {});
+        if (agent) await setTaskStatus(agent, id, s).catch((e) => toast.error(errText(e)));
         refresh();
       }}
       onDecided={refresh}
@@ -253,9 +282,9 @@ export function WorkPage() {
 
 // Sidebar entry: null (hidden) unless work mode is confirmed on.
 export function useWorkNav() {
-  const [on, setOn] = useState(false);
+  const [nav, setNav] = useState<typeof NAV | null>(null);
   useEffect(() => {
-    workEnabled().then((v) => setOn(v === true));
+    workNavItem().then(setNav);
   }, []);
-  return on ? ({ path: '/work', icon: Briefcase, label: 'Work' } as const) : null;
+  return nav;
 }
