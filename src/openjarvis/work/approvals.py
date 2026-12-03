@@ -9,6 +9,7 @@ or after it ran, and a second claim all change nothing.
 from __future__ import annotations
 
 import json
+import logging
 import os
 import sqlite3
 import threading
@@ -109,7 +110,11 @@ def expire(store: ApprovalStore) -> None:
 
 def _log(store: ApprovalStore, who, what: str, raw: str, note: str = "") -> None:
     """One activity line naming the tool and item, never its args or detail."""
-    a = store.get_action(raw)
+    try:  # this read exists only for the line: it must not fail the change
+        a = store.get_action(raw)
+    except sqlite3.Error as exc:
+        logging.getLogger(__name__).warning("work activity not recorded: %s", exc)
+        return
     if _is_work(a):
         activity.log(who, "approval", f"{what}: {a.action_type} (w-{raw}){note}")
 

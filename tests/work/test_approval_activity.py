@@ -1,3 +1,4 @@
+import sqlite3
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -37,6 +38,7 @@ def test_queue_logs_once_decide_logs_user(s):
     queued = _lines("assistant")
     assert len(queued) == 1 and queued[0]["kind"] == "approval"
     assert "file_write" in queued[0]["text"] and item.id in queued[0]["text"]
+    assert '"a": 1' not in queued[0]["text"]
     assert ap.decide(s, item.id, True) == (True, "approved")
     assert len(_lines("user")) == 1
     assert ap.decide(s, item.id, True) == (False, "approved")
@@ -81,6 +83,18 @@ def test_approve_works_with_broken_activity_db(s, tmp_path, monkeypatch):
     assert ap.claim(s, item.id)
     assert ap.record(s, item.id, "done", "ok")
     assert ap.get(s, item.id).state == "done"
+
+
+def test_activity_lookup_error_never_fails_record(s, monkeypatch):
+    item = _q(s)
+    ap.decide(s, item.id, True)
+    assert ap.claim(s, item.id)
+
+    def busy(_id):
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(s, "get_action", busy)
+    assert ap.record(s, item.id, "done", "ok")
 
 
 def test_approval_activity_off(work_off):
