@@ -49,6 +49,17 @@ def no_real_sends(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def restore_environ():
+    """Work commands load the env file into os.environ (load_work_env); a
+    monkeypatch.delenv(..., raising=False) on an absent name records no undo,
+    so restore the whole environment after each test."""
+    saved = dict(os.environ)
+    yield
+    os.environ.clear()
+    os.environ.update(saved)
+
+
+@pytest.fixture(autouse=True)
 def no_leftover_runner_timers():
     """A runner timer from one test must not run against the next test's DB."""
     yield
