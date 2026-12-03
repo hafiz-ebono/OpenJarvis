@@ -118,3 +118,17 @@ def test_task_route_hooks_noop_when_off(work_off, tmp_path, monkeypatch):
     assert client.delete(f"{base}/{t['id']}").json() == {"status": "deleted"}
     assert not activity.db_path().exists()
     m.close()
+
+
+def test_state_route_guard_refuses_when_off(work_off, tmp_path):
+    """The route itself answers 404 with work off, even if mounted."""
+    from openjarvis.work import routes
+
+    app = FastAPI()
+    m = AgentManager(str(tmp_path / "agents.db"))
+    app.state.agent_manager = m
+    app.include_router(routes.router)
+    assert TestClient(app).get("/v1/work/state").status_code == 404
+    assert not activity.db_path().exists()
+    assert m.list_agents() == []
+    m.close()
