@@ -63,6 +63,10 @@ def _texts(obj: dict) -> List[str]:
     ]
 
 
+# claude-mem observer logs are not user work. ponytail: dir-name match only.
+ALWAYS_EXCLUDE = ("claude-mem-observer-sessions",)
+
+
 @ConnectorRegistry.register("claude_sessions")
 class ClaudeSessionsConnector(BaseConnector):
     connector_id = "claude_sessions"
@@ -76,7 +80,7 @@ class ClaudeSessionsConnector(BaseConnector):
         max_file_bytes: int = 20_000_000,
     ) -> None:
         self._root = Path(root).expanduser()
-        self._exclude = [x for x in (exclude or []) if x]
+        self._exclude = [x for x in (exclude or []) if x] + list(ALWAYS_EXCLUDE)
         self._max_file_bytes = max_file_bytes
         self._items_synced = 0
         self._items_total = 0

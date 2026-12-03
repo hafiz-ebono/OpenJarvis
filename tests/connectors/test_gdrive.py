@@ -180,3 +180,76 @@ def test_registry() -> None:
     assert ConnectorRegistry.contains("gdrive")
     cls = ConnectorRegistry.get("gdrive")
     assert cls.connector_id == "gdrive"
+
+
+# ---------------------------------------------------------------------------
+# Recency: timestamp from modifiedTime, stop at since, skip items with no time
+# ---------------------------------------------------------------------------
+
+
+def _creds(connector) -> None:
+    Path(connector._credentials_path).write_text(
+        json.dumps({"token": "fake-access-token"}), encoding="utf-8"
+    )
+
+
+def _f(fid: str, modified: str | None) -> dict:
+    meta = {
+        "id": fid,
+        "name": fid,
+        "mimeType": "application/vnd.google-apps.document",
+    }
+    if modified:
+        meta["modifiedTime"] = modified
+    return meta
+
+
+@patch("openjarvis.connectors.gdrive._gdrive_api_list_files")
+@patch("openjarvis.connectors.gdrive._gdrive_api_export")
+def test_document_timestamp_is_modified_time(mock_export, mock_list, connector):
+    from datetime import datetime, timezone  # noqa: PLC0415
+
+    _creds(connector)
+    mock_list.return_value = _FILES_LIST_RESPONSE
+    mock_export.return_value = _EXPORT_RESPONSE
+    docs = list(connector.sync())
+    doc1 = next(d for d in docs if d.doc_id == "gdrive:doc1")
+    assert doc1.timestamp == datetime(2024, 3, 15, 10, 0, tzinfo=timezone.utc)
+
+
+@patch("openjarvis.connectors.gdrive._gdrive_api_list_files")
+@patch("openjarvis.connectors.gdrive._gdrive_api_export")
+def test_sync_stops_at_since_and_skips_old_exports(mock_export, mock_list, connector):
+    from datetime import datetime  # noqa: PLC0415
+
+    _creds(connector)
+    mock_list.return_value = {
+        "files": [
+            _f("new", "2024-03-16T10:00:00.000Z"),
+            _f("old", "2024-03-01T10:00:00.000Z"),
+        ],
+        "nextPageToken": "page2",
+    }
+    mock_export.return_value = _EXPORT_RESPONSE
+    docs = list(connector.sync(since=datetime(2024, 3, 10)))
+    assert [d.doc_id for d in docs] == ["gdrive:new"]
+    assert mock_list.call_count == 1
+    assert mock_export.call_count == 1
+
+
+@patch("openjarvis.connectors.gdrive._gdrive_api_list_files")
+@patch("openjarvis.connectors.gdrive._gdrive_api_export")
+def test_missing_modified_time_is_skipped_not_stop(mock_export, mock_list, connector):
+    _creds(connector)
+    mock_list.return_value = {
+        "files": [
+            _f("new", "2024-03-16T10:00:00.000Z"),
+            _f("no-time", None),
+            _f("bad-time", "not a date"),
+            _f("listed-after", "2024-03-15T10:00:00.000Z"),
+        ],
+        "nextPageToken": None,
+    }
+    mock_export.return_value = _EXPORT_RESPONSE
+    docs = list(connector.sync())
+    assert [d.doc_id for d in docs] == ["gdrive:new", "gdrive:listed-after"]

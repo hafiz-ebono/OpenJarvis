@@ -171,3 +171,16 @@ def test_empty_exclude_entry_excludes_nothing(tmp_path):
     _write(tmp_path, "p", "s", [_line("user", "x")])
     c = ClaudeSessionsConnector(root=str(tmp_path), exclude=[""])
     assert len(list(c.sync())) == 1
+
+
+def test_claude_mem_observer_sessions_excluded(tmp_path):
+    _write(
+        tmp_path, "-Users-u--claude-mem-observer-sessions--3", "a", [_line("user", "x")]
+    )
+    _write(tmp_path, "-Users-u-proj", "b", [_line("user", "y")])
+    c = ClaudeSessionsConnector(root=str(tmp_path))
+    assert [d.doc_id for d in c.sync()] == ["claude_sessions:b"]
+    assert c._items_total == 1
+    _write(tmp_path, "-Users-u-other", "c", [_line("user", "z")])
+    c = ClaudeSessionsConnector(root=str(tmp_path), exclude=["proj"])
+    assert [d.doc_id for d in c.sync()] == ["claude_sessions:c"]

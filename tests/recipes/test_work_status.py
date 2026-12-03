@@ -342,3 +342,38 @@ def test_run_status_leaves_caller_tools_open():
     ws.run_status(SimpleNamespace(), collectors=_cols(), summarize=lambda p: "S",
                   tools=[_tool_with_client("get_card", client)])  # fmt: skip
     assert client.closed == 0
+
+
+def test_status_drive_lists_newest_first(monkeypatch, tmp_path):
+    from unittest.mock import patch  # noqa: PLC0415
+
+    now = datetime.now(timezone.utc)
+
+    def meta(name, ago):
+        return {
+            "id": name,
+            "name": name,
+            "mimeType": "application/vnd.google-apps.document",
+            "modifiedTime": (now - ago).isoformat(),
+        }
+
+    names = [("h1", 1), ("h2", 2), ("h3", 3)]
+    files = [meta(n, timedelta(hours=h)) for n, h in names]
+    files += [meta("d30", timedelta(days=30)), meta("d40", timedelta(days=40))]
+    creds = tmp_path / "gdrive.json"
+    creds.write_text(json.dumps({"token": "t"}), encoding="utf-8")
+    from openjarvis.connectors.gdrive import GDriveConnector  # noqa: PLC0415
+
+    monkeypatch.setattr(
+        ws.ConnectorRegistry, "get", lambda cid: lambda: GDriveConnector(str(creds))
+    )
+    with (
+        patch(
+            "openjarvis.connectors.gdrive._gdrive_api_list_files",
+            return_value={"files": files},
+        ),
+        patch("openjarvis.connectors.gdrive._gdrive_api_export", return_value="body"),
+    ):
+        out = ws._docs("gdrive")(now - timedelta(hours=24), [])
+    assert out.index("h1") < out.index("h2") < out.index("h3")
+    assert "d30" not in out and "d40" not in out

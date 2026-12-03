@@ -283,3 +283,10 @@ work mode off.
 5. If upstream changed Rust code, rebuild the native extension (see
    [work-assistant.md](work-assistant.md), section 8).
 6. Push the branch to the fork and open a pull request into the fork's `main`.
+
+## Connector bug fixes (always on, also outside work mode)
+
+| File | Function | Change | Covering test |
+|---|---|---|---|
+| `connectors/gdrive.py` | `GDriveConnector.sync`, new `_modified` | `timestamp` from `modifiedTime`; a file with no usable time is skipped; paging stops at the first file older than `since` (no export, no further pages) | `test_gdrive.py::test_document_timestamp_is_modified_time`, `test_gdrive.py::test_sync_stops_at_since_and_skips_old_exports`, `test_gdrive.py::test_missing_modified_time_is_skipped_not_stop`, `test_work_status.py::test_status_drive_lists_newest_first` |
+| `connectors/claude_sessions.py` | `ClaudeSessionsConnector.__init__`, new `ALWAYS_EXCLUDE` | skips claude-mem observer project dirs | `test_claude_sessions.py::test_claude_mem_observer_sessions_excluded` |
