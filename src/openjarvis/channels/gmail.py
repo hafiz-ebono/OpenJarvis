@@ -75,7 +75,9 @@ class GmailChannel(BaseChannel):
         """Load OAuth2 credentials and build the Gmail API service."""
         from openjarvis.work.policy import refuse_in_work_mode
 
-        refuse_in_work_mode("gmail channel")  # needs gmail.modify to send
+        refuse_in_work_mode(
+            "gmail channel", "needs permission to send and change your mail"
+        )
         if not self._credentials_path and not self._token_path:
             logger.warning("No Gmail credentials configured")
             self._status = ChannelStatus.ERROR

@@ -171,12 +171,14 @@ def consent_scopes(provider: str, scopes: Sequence[str]) -> list[str]:
     return list(dict.fromkeys(s for s in mapped if google_scope_is_read_only(s)))
 
 
-def refuse_in_work_mode(feature: str) -> None:
-    """Refuse code that builds its own provider client, bypassing the engines."""
+def refuse_in_work_mode(
+    feature: str, reason: str = "calls AI providers directly"
+) -> None:
+    """Refuse a feature work mode does not allow (by default: one that builds its
+    own provider client, bypassing the engines)."""
     if work_mode():
         raise WorkModeError(
-            f"Work mode: '{feature}' calls AI providers directly and is not "
-            "available yet."
+            f"Work mode: '{feature}' {reason} and is not available yet."
         )
 
 

@@ -111,7 +111,7 @@ def test_gmail_channel_refused_in_work_mode(work_on, tmp_path, monkeypatch):
 
     # Any Google import would fail: the refusal must come before it.
     monkeypatch.setitem(sys.modules, "google.oauth2.credentials", None)
-    with pytest.raises(WorkModeError):
+    with pytest.raises(WorkModeError, match="change your mail"):
         GmailChannel(str(tmp_path / "credentials.json")).connect()
 
 
