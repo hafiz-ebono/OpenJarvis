@@ -95,17 +95,19 @@ def _not_found() -> HTTPException:
     return HTTPException(status_code=404, detail="Not found")
 
 
+def _click_brief() -> brief.Brief:
+    if not work_mode():
+        raise _not_found()
+    from openjarvis.core.config import load_config
+
+    return brief.run_brief(load_config(), trigger="click")
+
+
 @router.post("/v1/work/brief")
 async def work_brief_run() -> Any:
     """Run the brief now (a person clicked); 409 while one is running."""
-    try:
-        if not work_mode():
-            raise _not_found()
-        from openjarvis.core.config import load_config
-
-        result = await asyncio.to_thread(
-            brief.run_brief, load_config(), trigger="click"
-        )
+    try:  # config reads happen in the thread too, off the event loop
+        result = await asyncio.to_thread(_click_brief)
     except brief.BriefBusy:
         raise HTTPException(status_code=409, detail="A brief is already running")
     except WorkModeError as exc:

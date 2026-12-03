@@ -233,3 +233,66 @@ def test_status_tools_are_read_only(monkeypatch):
     got = [t.spec.name for t in ws.status_tools(SimpleNamespace())]
     assert got
     assert all(n in ws._ALLOWED for n in got)
+
+
+def _link_brief_file(tmp_path):
+    target = tmp_path / "elsewhere.json"
+    target.write_text("{}")
+    brief.brief_path().parent.mkdir(parents=True, exist_ok=True)
+    brief.brief_path().symlink_to(target)
+
+
+def test_linked_brief_file_never_blanks_the_page(fakes, tmp_path, monkeypatch):
+    client = _client(monkeypatch)
+    _link_brief_file(tmp_path)
+    r = client.get("/v1/work/state")
+    assert r.status_code == 200
+    body = r.json()
+    assert body["brief"]["error"]
+    assert body["brief"]["last"] is None and body["brief"]["daily_at"] is None
+    assert body["brief"]["running"] is False
+    assert {"agent_id", "wait_seconds", "activity", "waiting"} <= set(body)
+
+
+def test_clock_never_raises_on_a_linked_brief_file(fakes, tmp_path, monkeypatch):
+    monkeypatch.setattr(brief, "_last_clock_error", None)
+    _link_brief_file(tmp_path)
+    warnings = []
+    monkeypatch.setattr(brief.logger, "warning", lambda *a: warnings.append(a))
+    assert brief.clock_tick(_at(3, "08:05")) is False
+    first = len(warnings)
+    assert first >= 1
+    assert brief.clock_tick(_at(3, "08:06")) is False
+    assert len(warnings) == first  # logged once per distinct error
+    assert fakes == []
+    assert (tmp_path / "elsewhere.json").read_text() == "{}"
+
+
+def test_clock_keeps_a_stored_brief_when_only_the_log_fails(fakes, monkeypatch):
+    brief.update_state(daily_at="08:00")
+
+    def bad_log(*a):
+        raise OSError("activity db")
+
+    monkeypatch.setattr(brief, "log", bad_log)
+    assert brief.clock_tick(_at(3, "08:05")) is False
+    state = brief.load_state()
+    assert state["last"]["text"] == "S" and state["last"]["error"] == ""
+    assert state["last_scheduled_day"] == "2026-12-03"
+
+
+def test_create_app_registers_the_clock_on_startup(work_on, monkeypatch):
+    from unittest.mock import MagicMock
+
+    from openjarvis.core.config import JarvisConfig
+    from openjarvis.server.app import create_app
+
+    engine = MagicMock()
+    engine.engine_id = "mock"
+    engine.health.return_value = True
+    engine.list_models.return_value = ["test-model"]
+    cfg = JarvisConfig()
+    cfg.analytics.enabled = False
+    cfg.traces.enabled = False
+    app = create_app(engine, "test-model", config=cfg, api_key="k")
+    assert brief.start_clock in app.router.on_startup

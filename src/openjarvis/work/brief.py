@@ -140,8 +140,17 @@ def brief_due(now: datetime, daily_at: Optional[str], last_day: Optional[str]) -
 
 
 def brief_view() -> dict:
-    """What the Work page shows: ``{"daily_at", "running", "last"}``."""
-    state = load_state()
+    """What the Work page shows: ``{"daily_at", "running", "last"}``, plus
+    ``error`` when the brief file is refused (the page still loads)."""
+    try:
+        state = load_state()
+    except WorkModeError as exc:
+        return {
+            "daily_at": None,
+            "running": _run_lock.locked(),
+            "last": None,
+            "error": exc.message,
+        }
     return {
         "daily_at": state["daily_at"],
         "running": _run_lock.locked(),
@@ -211,12 +220,24 @@ def _error_brief(error: str) -> dict:
     return Brief("", [], [], [], "schedule", now, now, error).to_dict()
 
 
+_last_clock_error: Optional[str] = None  # store and log each refusal once
+
+
+def _store(**changes: Any) -> None:
+    """Store from the clock; a refused or unwritable file is logged, not raised."""
+    try:
+        update_state(**changes)
+    except (WorkModeError, OSError) as exc:
+        logger.warning("Brief clock could not store its state (%s)", type(exc).__name__)
+
+
 def clock_tick(now: Optional[datetime] = None) -> bool:
-    """Run the scheduled brief if due; True only when it ran.
+    """Run the scheduled brief if due; True only when it ran. Never raises.
 
     Any failure other than ``BriefBusy`` is stored and marks the day, so a
     failing brief never retries every tick. Never waits for a person.
     """
+    global _last_clock_error
     now = now or datetime.now()
     today = now.date().isoformat()
     try:
@@ -224,10 +245,12 @@ def clock_tick(now: Optional[datetime] = None) -> bool:
             return False
         state = load_state()
     except WorkModeError as exc:  # stored, tick skipped, day not marked
-        last = load_state()["last"]
-        if not last or last["error"] != exc.message:  # no rewrite every tick
-            update_state(last=_error_brief(exc.message))
+        if exc.message != _last_clock_error:
+            _last_clock_error = exc.message
+            logger.warning("Brief clock skipped: %s", exc.message)  # our text
+            _store(last=_error_brief(exc.message))
         return False
+    _last_clock_error = None
     if not brief_due(now, state["daily_at"], state["last_scheduled_day"]):
         return False
     try:
@@ -241,9 +264,16 @@ def clock_tick(now: Optional[datetime] = None) -> bool:
     except Exception as exc:  # never store or log its text
         error = f"The daily brief did not run ({type(exc).__name__})."
     else:
-        update_state(last_scheduled_day=today)
+        _store(last_scheduled_day=today)
         return True
-    update_state(last=_error_brief(error), last_scheduled_day=today)
+    try:
+        stored = load_state()["last"]
+    except WorkModeError:
+        stored = state["last"]
+    if stored != state["last"]:  # the brief was stored; only a later step failed
+        _store(last_scheduled_day=today)
+    else:
+        _store(last=_error_brief(error), last_scheduled_day=today)
     return False
 
 
