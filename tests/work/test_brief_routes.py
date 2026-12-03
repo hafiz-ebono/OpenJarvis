@@ -33,6 +33,12 @@ def _cols(called=None):
     return {s: make(s) for s in ws.SOURCES}
 
 
+@pytest.fixture(autouse=True)
+def _fresh_clock(monkeypatch):
+    monkeypatch.setattr(brief, "_attempted_day", None)
+    monkeypatch.setattr(brief, "_store_failed", False)
+
+
 @pytest.fixture
 def fakes(work_on, tmp_path, monkeypatch):
     """Work mode on, every source on; run_brief uses fake collectors and model."""
@@ -296,3 +302,32 @@ def test_create_app_registers_the_clock_on_startup(work_on, monkeypatch):
     cfg.traces.enabled = False
     app = create_app(engine, "test-model", config=cfg, api_key="k")
     assert brief.start_clock in app.router.on_startup
+
+
+def test_clock_runs_once_a_day_even_if_its_file_cannot_be_written(
+    work_on, tmp_path, monkeypatch
+):
+    sources.write_sources({**ALL_ON, "repos": [str(tmp_path)]})
+    monkeypatch.setattr(ws, "status_tools", lambda config: [])
+    brief.update_state(daily_at="08:00")
+    asked = []
+
+    def run(config, *, trigger, **kw):
+        return _real_run_brief(
+            config,
+            trigger=trigger,
+            collectors=_cols(),
+            summarize=lambda p: asked.append(1) or "S",
+        )
+
+    def refuse(**changes):
+        raise PermissionError("read-only")
+
+    monkeypatch.setattr(brief, "run_brief", run)
+    monkeypatch.setattr(brief, "update_state", refuse)
+    warnings = []
+    monkeypatch.setattr(brief.logger, "warning", lambda *a: warnings.append(a))
+    assert brief.clock_tick(_at(3, "08:05")) is False
+    assert brief.clock_tick(_at(3, "08:06")) is False
+    assert asked == [1]
+    assert len(warnings) == 1

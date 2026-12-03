@@ -221,14 +221,22 @@ def _error_brief(error: str) -> dict:
 
 
 _last_clock_error: Optional[str] = None  # store and log each refusal once
+# In-process guard: a scheduled brief is attempted at most once a day even if
+# its file cannot be written (else a paid model call every tick).
+_attempted_day: Optional[str] = None
+_store_failed = False  # log a write failure once
 
 
 def _store(**changes: Any) -> None:
     """Store from the clock; a refused or unwritable file is logged, not raised."""
+    global _store_failed
     try:
         update_state(**changes)
     except (WorkModeError, OSError) as exc:
-        logger.warning("Brief clock could not store its state (%s)", type(exc).__name__)
+        if not _store_failed:
+            _store_failed = True
+            name = type(exc).__name__
+            logger.warning("Brief clock could not store its state (%s)", name)
 
 
 def clock_tick(now: Optional[datetime] = None) -> bool:
@@ -237,7 +245,7 @@ def clock_tick(now: Optional[datetime] = None) -> bool:
     Any failure other than ``BriefBusy`` is stored and marks the day, so a
     failing brief never retries every tick. Never waits for a person.
     """
-    global _last_clock_error
+    global _last_clock_error, _attempted_day
     now = now or datetime.now()
     today = now.date().isoformat()
     try:
@@ -251,14 +259,18 @@ def clock_tick(now: Optional[datetime] = None) -> bool:
             _store(last=_error_brief(exc.message))
         return False
     _last_clock_error = None
-    if not brief_due(now, state["daily_at"], state["last_scheduled_day"]):
+    if _attempted_day == today or not brief_due(
+        now, state["daily_at"], state["last_scheduled_day"]
+    ):
         return False
+    before, _attempted_day = _attempted_day, today
     try:
         from openjarvis.core.config import load_config
 
         run_brief(load_config(), trigger="schedule")
     except BriefBusy:
-        return False  # retried on the next tick
+        _attempted_day = before  # not attempted: retried on the next tick
+        return False
     except WorkModeError as exc:
         error = exc.message
     except Exception as exc:  # never store or log its text
