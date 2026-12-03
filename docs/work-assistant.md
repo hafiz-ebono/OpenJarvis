@@ -674,6 +674,10 @@ approve.
 
 ### Limitations
 
+- Chat approval cards come from one server-wide waiting list, so two chats
+  streaming at once (for example in two tabs) each show the other's waiting
+  cards. Approving from either place is safe: the second click reads
+  "Already approved".
 - The Work page and approval cards inside chat are not built yet; for now,
   approve from the bell. A proactive agent action does not run by itself after
   you approve its item: an agent must then call `execute_pending_actions` with

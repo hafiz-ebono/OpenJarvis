@@ -1,11 +1,33 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { fetchPendingApprovals } from '../lib/api';
 import { useAppStore } from '../lib/store';
-import { fetchWorkState, workEnabled, type WorkApproval } from './api';
+import { fetchWorkState, workEnabled, WorkSettingError, type WorkApproval } from './api';
 import { ApprovalCard } from './ApprovalCard';
 import { chatCards, pollEveryMs } from './logic';
+import { tabVisible } from './WorkPage';
 
 type Card = { item: WorkApproval; until: string };
+
+// One poll. null = leave the cards as they are (a transient error, or the poll
+// was outlived: streaming stopped while it was in flight). An unreadable work
+// setting clears them (fail closed).
+export async function loadCards(live: () => boolean): Promise<Card[] | null> {
+  try {
+    const [s, pending] = await Promise.all([fetchWorkState(), fetchPendingApprovals()]);
+    if (!live()) return null;
+    return s ? chatCards(pending, s.waiting) : [];
+  } catch (e) {
+    if (!live()) return null;
+    return e instanceof WorkSettingError ? [] : null;
+  }
+}
+
+// Fresh cards, plus decided cards kept so their result stays readable until
+// streaming ends.
+export const keepDecided = (prev: Card[], fresh: Card[], results: Record<string, string>) => [
+  ...fresh,
+  ...prev.filter((c) => results[c.item.id] && !fresh.some((f) => f.item.id === c.item.id)),
+];
 
 const hhmm = (iso: string) =>
   new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
@@ -42,32 +64,45 @@ export function ChatApprovalCards() {
   const streamState = useAppStore((s) => s.streamState);
   const streaming = streamState.isStreaming && streamState.conversationId === activeId;
   const [enabled, setEnabled] = useState(false);
+  const [visible, setVisible] = useState(tabVisible);
   const [cards, setCards] = useState<Card[]>([]);
   const [results, setResults] = useState<Record<string, string>>({});
+  const resultsRef = useRef(results);
+  resultsRef.current = results;
+  const busy = useRef(false);
 
   useEffect(() => {
     workEnabled().then((v) => setEnabled(v === true));
+    const on = () => setVisible(tabVisible());
+    document.addEventListener('visibilitychange', on);
+    return () => document.removeEventListener('visibilitychange', on);
   }, []);
 
-  const refresh = useCallback(async () => {
-    try {
-      const [s, pending] = await Promise.all([fetchWorkState(), fetchPendingApprovals()]);
-      setCards(s ? chatCards(pending, s.waiting) : []);
-    } catch {
-      // Transient failure: keep the cards shown; the next poll retries.
-    }
-  }, []);
-
+  const [tick, setTick] = useState(0);
   useEffect(() => {
-    const ms = pollEveryMs({ enabled, active: streaming, ms: 2000 });
+    const ms = pollEveryMs({ enabled, active: streaming && visible, ms: 2000 });
     if (ms === null) {
-      setCards([]);
+      if (!streaming) {
+        setCards([]);
+        setResults({});
+      }
       return;
     }
-    refresh();
-    const t = setInterval(refresh, ms);
-    return () => clearInterval(t);
-  }, [enabled, streaming, refresh]);
+    let live = true;
+    const poll = async () => {
+      if (busy.current) return;
+      busy.current = true;
+      const fresh = await loadCards(() => live);
+      busy.current = false;
+      if (fresh) setCards((prev) => keepDecided(prev, fresh, resultsRef.current));
+    };
+    poll();
+    const t = setInterval(poll, ms);
+    return () => {
+      live = false;
+      clearInterval(t);
+    };
+  }, [enabled, streaming, visible, tick]);
 
   return (
     <ChatCardsView
@@ -75,7 +110,7 @@ export function ChatApprovalCards() {
       results={results}
       onDecided={(id, r) => {
         setResults((m) => ({ ...m, [id]: r }));
-        refresh();
+        setTick((n) => n + 1);
       }}
     />
   );

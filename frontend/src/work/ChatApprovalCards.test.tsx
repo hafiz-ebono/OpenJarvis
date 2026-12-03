@@ -6,11 +6,20 @@ vi.mock('../lib/store', () => ({
   useAppStore: (sel: (s: unknown) => unknown) =>
     sel({ activeId: 'c1', streamState: { isStreaming: true, conversationId: 'c1' } }),
 }));
-vi.mock('./api', async (orig) => ({ ...(await orig<typeof import('./api')>()), decideWork: vi.fn() }));
+vi.mock('./api', async (orig) => ({
+  ...(await orig<typeof import('./api')>()),
+  decideWork: vi.fn(),
+  fetchWorkState: vi.fn(),
+}));
+vi.mock('../lib/api', async (orig) => ({
+  ...(await orig<typeof import('../lib/api')>()),
+  fetchPendingApprovals: vi.fn(),
+}));
 
-import { decideWork, type WorkApproval } from './api';
+import { fetchPendingApprovals } from '../lib/api';
+import { decideWork, fetchWorkState, WorkSettingError, type WorkApproval } from './api';
 import { decideLabel } from './ApprovalCard';
-import { ChatApprovalCards, ChatCardsView } from './ChatApprovalCards';
+import { ChatApprovalCards, ChatCardsView, keepDecided, loadCards } from './ChatApprovalCards';
 
 const until = '2026-12-02T12:05:00.000000+00:00';
 const item: WorkApproval = {
@@ -37,6 +46,24 @@ describe('ChatApprovalCards', () => {
   it('chat cards render nothing when work is off', () => {
     expect(renderToStaticMarkup(<ChatApprovalCards />)).toBe('');
     expect(renderToStaticMarkup(<ChatCardsView cards={[]} results={{}} onDecided={() => {}} />)).toBe('');
+  });
+  it('a poll that outlives streaming never brings cards back', async () => {
+    vi.mocked(fetchWorkState).mockResolvedValue({ agent_id: null, wait_seconds: 300, activity: [], waiting: [{ id: 'w-1', until }] });
+    vi.mocked(fetchPendingApprovals).mockResolvedValue([item as never]);
+    expect(await loadCards(() => true)).toEqual([{ item, until }]);
+    expect(await loadCards(() => false)).toBeNull();
+  });
+  it('an unreadable work setting clears the cards', async () => {
+    vi.mocked(fetchWorkState).mockRejectedValue(new WorkSettingError('broken'));
+    expect(await loadCards(() => true)).toEqual([]);
+    vi.mocked(fetchWorkState).mockRejectedValue(new Error('network'));
+    expect(await loadCards(() => true)).toBeNull();
+  });
+  it('decided cards stay visible with their result', () => {
+    const other = { item: { ...item, id: 'w-2' }, until };
+    const prev = [{ item, until }, other];
+    expect(keepDecided(prev, [], { 'w-1': 'No longer waiting' })).toEqual([{ item, until }]);
+    expect(keepDecided(prev, [other], {})).toEqual([other]);
   });
   it('ChatArea hook present', () => {
     expect(chatAreaSrc).toContain('<ChatApprovalCards />');
