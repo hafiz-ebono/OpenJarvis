@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import { ConversationList } from './ConversationList';
 import { useAppStore } from '../../lib/store';
+import { useWorkNav } from '../../work/WorkPage';
 
 export function Sidebar() {
   const navigate = useNavigate();
@@ -52,6 +53,7 @@ export function Sidebar() {
     navigate('/');
   };
 
+  const workNav = useWorkNav();
   const navItems = [
     { path: '/', icon: MessageSquare, label: 'Chat' },
     { path: '/dashboard', icon: BarChart3, label: 'Dashboard' },
@@ -60,6 +62,7 @@ export function Sidebar() {
     { path: '/logs', icon: ScrollText, label: 'Logs' },
     { path: '/settings', icon: Settings, label: 'Settings' },
     { path: '/get-started', icon: Rocket, label: 'Get Started' },
+    ...(workNav ? [workNav] : []),
   ];
 
   return (

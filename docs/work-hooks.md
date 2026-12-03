@@ -212,6 +212,8 @@ work mode off.
 | `server/agent_manager_routes.py` | `delete_task` | `work.tasks.task_event(..., "deleted")` on the task id, before the row is deleted | `test_work_state_route.py::test_task_route_hooks_log_user_activity` |
 | `tools/__init__.py` | `_BUILTIN_TOOL_MODULES` | adds `"work_tasks"` (registers `work_task_list`, `work_task_add`, `work_task_update` from `tools/work_tasks.py`; they refuse with work mode off) | `test_task_tools.py::test_task_tools_module_is_registered` (off: `test_task_tools.py::test_task_tools_refuse_when_work_off`) |
 | `security/capabilities.py` | `DEFAULT_TOOL_CAPABILITIES` | inventory rows `work_task_list: MEMORY_READ`, `work_task_add` and `work_task_update: MEMORY_WRITE` | `tests/security/test_capabilities.py::TestCapabilityPolicy::test_every_registered_builtin_has_an_explicit_inventory_entry` |
+| `frontend/src/App.tsx` (repository path) | routes | `<Route path="work" element={<WorkPage />} />` (the page shows "Work mode is off." with work mode off) | `frontend/src/work/WorkPage.test.tsx::hooks present` |
+| `frontend/src/components/Sidebar/Sidebar.tsx` (repository path) | `Sidebar` | `useWorkNav()` appends the Work entry to `navItems`; it returns null (entry hidden) unless work mode is on | `frontend/src/work/WorkPage.test.tsx::hooks present` |
 
 ## Updating from upstream
 

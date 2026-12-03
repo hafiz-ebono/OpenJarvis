@@ -1,0 +1,83 @@
+import sidebarSrc from '../components/Sidebar/Sidebar.tsx?raw';
+import appSrc from '../App.tsx?raw';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { describe, expect, it, vi } from 'vitest';
+
+vi.mock('../lib/store', () => ({ useAppStore: { getState: () => ({}) } }));
+vi.mock('./api', async (orig) => ({ ...(await orig<typeof import('./api')>()), decideWork: vi.fn() }));
+
+import type { WorkApproval, WorkState, WorkTask } from './api';
+import { ApprovalCard } from './ApprovalCard';
+import { WorkView } from './WorkPage';
+
+const state: WorkState = {
+  agent_id: 'a1',
+  wait_seconds: 300,
+  activity: [{ id: 1, at: '2026-12-02T10:00', who: 'assistant', kind: 'task', text: 'drafted reply' }],
+  waiting: [{ id: 'w-1', until: '10:05' }],
+};
+const task = (id: string, status: WorkTask['status']): WorkTask => ({
+  id, agent_id: 'a1', description: `task ${id}`, status, progress: { project: 'Alpha' }, created_at: 1,
+});
+const approval = (description: string): WorkApproval => ({
+  id: 'w-1', action_type: 'send_email', description, payload: {}, permission_key: 'k',
+  tier: 'high', status: 'pending', created_at: '2026-12-02T10:00:00Z', expires_at: '',
+});
+const base = {
+  state,
+  tasks: [task('1', 'completed'), task('2', 'pending'), task('3', 'active')],
+  approvals: [approval('hi')],
+  sources: null,
+  onAdd: () => {},
+  onStatus: () => {},
+  onDecided: () => {},
+};
+const html = (p: Partial<Parameters<typeof WorkView>[0]> = {}) =>
+  renderToStaticMarkup(<WorkView {...base} {...p} />);
+
+describe('WorkView', () => {
+  it('renders each section with sample data', () => {
+    const out = html({
+      sources: [{ name: 'mail', mode: 'x', state: 'failed', detail: 'login failed', checked_at: null }],
+    });
+    expect(out).toContain('1 / 3');
+    for (const t of ['To do', 'In progress', 'Waiting', 'Done']) expect(out).toContain(t);
+    expect(out).toContain('assistant: drafted reply');
+    expect(out).toContain('failed');
+    expect(out).toContain('login failed');
+    expect(out).toContain('type="date"');
+  });
+  it('card escapes markup and shows full description', () => {
+    const big = '<script>x</script>' + 'a'.repeat(10000);
+    const out = renderToStaticMarkup(<ApprovalCard item={approval(big)} until="10:05" onDecided={() => {}} />);
+    expect(out).toContain('&lt;script&gt;');
+    expect(out).not.toContain('<script>');
+    expect(out).toContain('a'.repeat(10000));
+    expect(out).toMatch(/<pre[^>]*>&lt;script/);
+    expect(out).toContain('10:05');
+  });
+  it('no agent shows the agent manager hint', () => {
+    expect(html({ state: { ...state, agent_id: null } })).toContain('agent manager');
+  });
+  it('empty approvals say nothing is waiting', () => {
+    expect(html({ approvals: [] })).toContain('Nothing is waiting');
+  });
+  it('missing source health shows the placeholder', () => {
+    expect(html()).toContain('Source health comes with sources setup');
+    expect(html({ sources: [] })).toContain('Source health comes with sources setup');
+  });
+  it('source error text is shown', () => {
+    expect(html({ sourcesError: 'config broken' })).toContain('config broken');
+  });
+  it('taskActions slot renders per task', () => {
+    const out = html({ taskActions: (t) => <i>slot-{t.id}</i> });
+    for (const id of ['1', '2', '3']) expect(out).toContain(`slot-${id}`);
+  });
+});
+
+describe('hooks', () => {
+  it('hooks present', () => {
+    expect(sidebarSrc).toContain('useWorkNav()');
+    expect(appSrc).toContain('path="work"');
+  });
+});
