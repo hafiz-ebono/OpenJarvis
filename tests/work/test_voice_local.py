@@ -126,11 +126,22 @@ def test_speech_registries_used_only_where_hooked():
 PROVIDER_CALLS = re.compile(
     r"\.audio\.(transcriptions|translations|speech)|whisper-1|api\.deepgram\.com"
     r"|api\.elevenlabs\.io|api\.cartesia\.ai|api\.openai\.com/v1/audio"
+    r"|assemblyai|speech\.googleapis|azure.*speech|groq"
 )
 
 
 # audio_tool.py is hooked; the dataset only holds prose that mentions whisper-1.
-PROVIDER_CALL_HOSTS = {"tools/audio_tool.py", "evals/datasets/knowledge_base.py"}
+# archon.py stubs the groq text-model client (no audio).
+PROVIDER_CALL_HOSTS = {"tools/audio_tool.py", "agents/hybrid/archon.py"}
+PROSE_FILE = "evals/datasets/knowledge_base.py"
+
+
+def _without_prose(path):
+    text = path.read_text()
+    if _rel(path) != PROSE_FILE:
+        return text
+    assert not re.search(r"^\s*(import|from)\s+openai\b", text, re.M)
+    return "\n".join(ln for ln in text.splitlines() if "whisper-1" not in ln)
 
 
 def test_no_direct_speech_provider_calls():
@@ -139,7 +150,7 @@ def test_no_direct_speech_provider_calls():
         for p in _py_files(SRC)
         if not _rel(p).startswith("speech/")
         and _rel(p) not in PROVIDER_CALL_HOSTS
-        and PROVIDER_CALLS.search(p.read_text())
+        and PROVIDER_CALLS.search(_without_prose(p))
     ]
     assert not stray, stray
 
@@ -167,6 +178,9 @@ FORBIDDEN_UI = (
     "deepgram",
     "elevenlabs",
     "cartesia",
+    "assemblyai",
+    "speech.googleapis",
+    "groq",
 )
 
 
