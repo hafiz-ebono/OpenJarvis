@@ -34,7 +34,12 @@ const JSON_H = { 'Content-Type': 'application/json' };
 export async function fetchWorkState(): Promise<WorkState | null> {
   const res = await apiFetch('/v1/work/state');
   if (res.status === 404) return null;
-  if (!res.ok) throw new WorkSettingError(`Work state unreadable: ${res.status}`);
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}));
+    throw new WorkSettingError(
+      typeof body?.detail === 'string' ? body.detail : `Work state unreadable: ${res.status}`,
+    );
+  }
   return res.json();
 }
 
@@ -55,7 +60,7 @@ export async function fetchSourceHealth(): Promise<SourceHealth[] | null> {
   if (res.status === 404) return null;
   if (!res.ok) throw new Error(`Failed: ${res.status}`);
   const data = await res.json();
-  return Array.isArray(data) ? data : (data.sources ?? []);
+  return data.sources ?? [];
 }
 
 export async function decideWork(
@@ -70,7 +75,8 @@ export async function decideWork(
   if (res.status === 503) return { ok: false, status: 'busy' };
   if (res.status === 409) {
     const body = await res.json().catch(() => ({}));
-    return { ok: false, status: body?.detail?.status ?? 'gone' };
+    const st = body?.detail?.status ?? 'gone';
+    return { ok: false, status: st === 'denied' ? 'rejected' : st };
   }
   throw new Error(`Failed: ${res.status}`);
 }
@@ -90,14 +96,18 @@ export async function addTask(
   project: string,
   due?: string,
 ): Promise<WorkTask> {
-  const base = `/v1/managed-agents/${agentId}/tasks`;
+  const base = `/v1/managed-agents/${encodeURIComponent(agentId)}/tasks`;
   const task = await send(base, 'POST', { description });
   const progress: Record<string, string> = {};
   if (project) progress.project = project;
   if (due) progress.due = due;
   if (!Object.keys(progress).length) return task;
-  return send(`${base}/${task.id}`, 'PATCH', { progress });
+  try {
+    return await send(`${base}/${encodeURIComponent(task.id)}`, 'PATCH', { progress });
+  } catch {
+    throw new Error('Task added, but project/due not saved');
+  }
 }
 
 export const setTaskStatus = (agentId: string, taskId: string, status: WorkTask['status']) =>
-  send(`/v1/managed-agents/${agentId}/tasks/${taskId}`, 'PATCH', { status });
+  send(`/v1/managed-agents/${encodeURIComponent(agentId)}/tasks/${encodeURIComponent(taskId)}`, 'PATCH', { status });

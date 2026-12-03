@@ -74,6 +74,23 @@ describe('work api', () => {
     expect(patch.method).toBe('PATCH');
     expect(JSON.parse(patch.body as string)).toEqual({ progress: { project: 'P', due: '2026-01-01' } });
   });
+  it('fetchSourceHealth reads data.sources', async () => {
+    fetchMock.mockResolvedValue(json(200, { sources: [{ name: 'a' }] }));
+    expect(await (await load()).fetchSourceHealth()).toEqual([{ name: 'a' }]);
+  });
+  it('500 detail becomes the WorkSettingError message', async () => {
+    fetchMock.mockResolvedValue(json(500, { detail: 'bad setting' }));
+    await expect((await load()).fetchWorkState()).rejects.toThrow('bad setting');
+  });
+  it('decideWork maps 409 denied to rejected', async () => {
+    fetchMock.mockResolvedValue(json(409, { detail: { id: 'w-1', status: 'denied' } }));
+    expect(await (await load()).decideWork('w-1', true)).toEqual({ ok: false, status: 'rejected' });
+  });
+  it('addTask explains a failed progress patch', async () => {
+    const m = await load();
+    fetchMock.mockResolvedValueOnce(json(200, { id: 't1' })).mockResolvedValueOnce(json(500));
+    await expect(m.addTask('a', 'd', 'P')).rejects.toThrow('not saved');
+  });
   it('fetchSourceHealth returns null on 404', async () => {
     fetchMock.mockResolvedValue(json(404));
     expect(await (await load()).fetchSourceHealth()).toBeNull();
