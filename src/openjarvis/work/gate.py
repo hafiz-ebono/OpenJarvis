@@ -44,6 +44,8 @@ _TOKEN_ATTR = "_work_live_token"
 # ponytail: a counter, not a BoundedSemaphore, so MAX_WAITERS is read per call.
 _waiters = 0
 _waiters_lock = threading.Lock()
+# Items a person is waiting on right now -> wall-clock end of the wait.
+_WAITED: dict[str, float] = {}
 
 
 @contextmanager
@@ -182,7 +184,27 @@ def _release() -> None:
         _waiters -= 1
 
 
+def waiting_items() -> dict[str, float]:
+    """A copy of the items a person is waiting on (id -> epoch seconds)."""
+    with _waiters_lock:
+        return dict(_WAITED)
+
+
 def _wait(store, name: str, item_id: str) -> Approval:
+    until = time.time() + WAIT_SECONDS
+    with _waiters_lock:
+        _WAITED[item_id] = until
+    try:
+        return _poll(store, name, item_id)
+    finally:
+        with _waiters_lock:
+            # ponytail: a deduped retry waiting on the same id overwrote this
+            # entry; leave it to that waiter (its wait ends later).
+            if _WAITED.get(item_id) == until:
+                del _WAITED[item_id]
+
+
+def _poll(store, name: str, item_id: str) -> Approval:
     deadline = time.monotonic() + WAIT_SECONDS
     while True:
         item = ap.get(store, item_id)

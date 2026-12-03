@@ -513,3 +513,48 @@ def test_finish_retries_a_busy_outcome_write(work_on, monkeypatch):
     res = ToolResult(tool_name="fake_write", content="ok")
     gate.finish(gate.Approval(item.id, {}, None), res, False, False)
     assert busy == [] and _state(item.id).state == "done"
+
+
+def _listed_while_waiting(ex, approve=None):
+    """Run a waiting call; the waiting_items() snapshot seen during the wait."""
+    seen = {}
+
+    def before(item):
+        def watch():
+            deadline = time.monotonic() + 5
+            while time.monotonic() < deadline:
+                now = gate.waiting_items()
+                if item.id in now:
+                    seen["until"], seen["at"] = now[item.id], time.time()
+                    return
+                time.sleep(0.01)
+
+        threading.Thread(target=watch, daemon=True).start()
+
+    out = _run_waiting(ex, approve=approve, before=before, delay=0.4)
+    return out, seen
+
+
+def test_waiting_items_tracks_only_live_waits(work_on, monkeypatch):
+    t = WriteTool()
+    out, seen = _listed_while_waiting(ToolExecutor([t]), approve=True)
+    assert out["result"].success
+    assert abs(seen["until"] - seen["at"] - gate.WAIT_SECONDS) < 1
+    assert gate.waiting_items() == {}
+
+    monkeypatch.setattr(gate, "WAIT_SECONDS", 0.5)
+    same = ToolExecutor([WriteTool()])  # dedupe needs the same live instance
+    first, seen = _listed_while_waiting(same)
+    assert "still waiting" in first["result"].content and "until" in seen
+    assert gate.waiting_items() == {}
+
+    r = _call(ToolExecutor([WriteTool()]), args={"x": "unattended"})
+    assert r.content.startswith("Queued for approval as w-")
+    assert gate.waiting_items() == {}
+
+    retry, seen = _listed_while_waiting(same)
+    assert retry["item"].id == first["item"].id and "until" in seen
+    assert gate.waiting_items() == {}
+    copy = gate.waiting_items()
+    copy["w-x"] = 1.0
+    assert gate.waiting_items() == {}
