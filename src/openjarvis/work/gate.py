@@ -263,6 +263,8 @@ def check(
     """None: run as upstream. Else run ``args`` (claimed) or return ``result``."""
     if not work_mode():
         return None
+    if fl.trello_refused(tool):  # refused, never queued (config may lag the mode)
+        return Approval("", None, ToolResult(name, fl.TRELLO_OFF, success=False))
     present = may_wait()
     if fl.is_free(tool, user_present=present):
         return None

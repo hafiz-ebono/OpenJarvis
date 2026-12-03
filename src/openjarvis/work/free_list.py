@@ -138,11 +138,25 @@ def provenance(tool: BaseTool) -> str:
     return f"{cls.__module__}:{cls.__qualname__}"
 
 
+TRELLO_OFF = "Trello is off in work mode."
+
+
+def trello_refused(tool: BaseTool) -> bool:
+    """A Trello MCP tool while Trello is off in work mode (any entry point)."""
+    if not provenance(tool).startswith(f"mcp:{TRELLO_SERVER}:"):
+        return False
+    from openjarvis.work.sources import trello_off  # sources imports us
+
+    return trello_off()
+
+
 def is_free(tool: BaseTool, *, user_present: bool) -> bool:
     name = tool.spec.name
     prov = provenance(tool)
     if prov.startswith("mcp:"):
-        return prov == f"mcp:{TRELLO_SERVER}:{name}" and name in TRELLO_READ_TOOLS
+        if prov != f"mcp:{TRELLO_SERVER}:{name}" or name not in TRELLO_READ_TOOLS:
+            return False
+        return not trello_refused(tool)
     if name in FREE_WHEN_USER_PRESENT:
         return user_present and FREE_WHEN_USER_PRESENT.get(name) == prov
     if FREE_OPERATIONS.get(name) == prov:

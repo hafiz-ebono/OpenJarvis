@@ -213,3 +213,89 @@ def test_setup_prints_restart_when_config_changes(tmp_path, monkeypatch):
     again = _run(["--yes"], "\nn\ny\nkey\ntoken\nn\nn\nn\nn\nn\n", FakeTesters())
     assert again.exit_code == 0, again.output
     assert sources.RESTART in again.output
+
+
+# -- Trello off is refused at the gate on every path -------------------------------
+
+
+def _trello_tool(name, calls):
+    from openjarvis.tools._stubs import ToolSpec
+    from openjarvis.tools.mcp_adapter import MCPToolAdapter
+
+    class Client:
+        def call_tool(self, tool, params):
+            calls.append(tool)
+            return {"content": [{"type": "text", "text": "ran"}]}
+
+    spec = ToolSpec(name=name, description="", parameters={})
+    return MCPToolAdapter(Client(), spec, server="trello")
+
+
+def _execute(tool):
+    import json
+
+    from openjarvis.core.types import ToolCall
+    from openjarvis.tools._stubs import ToolExecutor
+
+    call = ToolCall(id="1", name=tool.spec.name, arguments=json.dumps({"x": "y"}))
+    return ToolExecutor([tool]).execute(call)
+
+
+def _pending():
+    from openjarvis.work import approvals as ap
+
+    store = ap.work_store()
+    try:
+        return ap.list_pending(store)
+    finally:
+        store.close()
+
+
+@pytest.mark.parametrize("name", ["get_card", "add_comment"])
+def test_trello_off_refused_at_gate(trello_cfg, name):
+    from openjarvis.work import free_list
+
+    sources.write_sources({"trello": "off"})  # hand-edited: entry still there
+    assert _has_trello(trello_cfg)
+    calls: list[str] = []
+    tool = _trello_tool(name, calls)
+    assert free_list.is_free(tool, user_present=True) is False
+    result = _execute(tool)
+    assert result.success is False
+    assert result.content == "Trello is off in work mode."
+    assert calls == []
+    assert _pending() == []
+
+
+def test_trello_read_free_when_on(trello_cfg):
+    calls: list[str] = []
+    result = _execute(_trello_tool("get_card", calls))
+    assert result.success is True and calls == ["get_card"]
+
+
+def test_trello_tools_run_with_work_off(work_off):
+    sources.write_sources({"trello": "off"})
+    calls: list[str] = []
+    assert _execute(_trello_tool("add_comment", calls)).success is True
+    assert calls == ["add_comment"]
+
+
+def test_terminal_has_no_trello_tools_when_off(trello_cfg, monkeypatch):
+    from types import SimpleNamespace
+
+    from openjarvis.tools import work_assistant_tools as wat
+
+    loaded = []
+
+    def loader(mcp_cfg):
+        loaded.extend(s["name"] for s in mcp_cfg.servers)
+        return [_trello_tool(n, []) for n in sorted(TRELLO_READ_TOOLS)], []
+
+    monkeypatch.setattr(wat, "load_mcp_tools_from_config", loader)
+    sources.write_sources({"trello": "off"})
+    mcp = SimpleNamespace(enabled=True, servers=[sources.trello_mcp_entry()])
+    config = SimpleNamespace(tools=SimpleNamespace(mcp=mcp))
+    for interactive in (True, False):
+        loaded.clear()
+        wat.build_work_tools(config, interactive=interactive)
+        assert "trello" not in loaded

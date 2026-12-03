@@ -156,6 +156,7 @@ def test_typed_yes_approves_nothing(work_on, capsys):
 
 
 def test_terminal_waits_when_server_runs(work_on, capsys):
+    (work_on.parent / "work-sources.toml").write_text('trello = "propose"\n')
     client = FakeClient()
     agent = ToolAgent(_adapter(client=client), {"cardId": "c1", "text": "hi"})
     th, seen = _approve_when_queued()
@@ -170,6 +171,8 @@ def test_terminal_waits_when_server_runs(work_on, capsys):
 
 
 def test_terminal_queues_when_server_down(work_on, capsys, monkeypatch):
+    (work_on.parent / "work-sources.toml").write_text('trello = "propose"\n')
+
     def boom(_s):
         raise AssertionError("must not wait")
 

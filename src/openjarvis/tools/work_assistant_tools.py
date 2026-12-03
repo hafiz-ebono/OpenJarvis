@@ -117,6 +117,10 @@ def _mcp_config(config: Any) -> SimpleNamespace:
     return SimpleNamespace(enabled=enabled, servers=servers)
 
 
+def _is_trello(server: object) -> bool:
+    return isinstance(server, dict) and server.get("name") == TRELLO_SERVER
+
+
 def _trello_write_entry(mcp_cfg: SimpleNamespace) -> Optional[dict]:
     if not mcp_cfg.enabled:
         return None
@@ -131,14 +135,16 @@ def _trello_write_entry(mcp_cfg: SimpleNamespace) -> Optional[dict]:
 
 
 def build_work_tools(config: Any, *, interactive: bool) -> list[BaseTool]:
+    from openjarvis.work.sources import proposes, trello_off  # sources imports us
+
     mcp_cfg = _mcp_config(config)
+    if trello_off():  # the config can still hold the entry (edited by hand)
+        mcp_cfg.servers = [s for s in mcp_cfg.servers if not _is_trello(s)]
     read_tools, _ = load_mcp_tools_from_config(mcp_cfg)
     tools = _allowed_reads(read_tools)
     # Writes only where the gate holds them for a click; work mode off has none.
     if not interactive or not work_mode():
         return tools
-
-    from openjarvis.work.sources import proposes  # lazy: sources imports us
 
     entry = _trello_write_entry(mcp_cfg) if proposes("trello") else None
     if entry:

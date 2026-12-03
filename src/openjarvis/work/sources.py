@@ -151,6 +151,11 @@ def modes_of(choices: dict) -> dict[str, str]:
     }
 
 
+def trello_off() -> bool:
+    """Work mode with Trello off; a bad sources file raises (fail closed)."""
+    return work_mode() and source_modes()["trello"] == "off"
+
+
 def proposes(name: str) -> bool:
     """True when source *name* is ``propose`` (work mode on; a bad file raises)."""
     return source_modes()[name] == "propose"
@@ -836,6 +841,7 @@ __all__ = [
     "mode_settings",
     "modes_of",
     "proposes",
+    "trello_off",
     "purge_off_sources",
     "set_mode",
     "DEFAULT_HOST",
