@@ -558,3 +558,27 @@ def test_waiting_items_tracks_only_live_waits(work_on, monkeypatch):
     copy = gate.waiting_items()
     copy["w-x"] = 1.0
     assert gate.waiting_items() == {}
+
+
+def test_waiting_items_keeps_a_later_waiter_on_the_same_id(work_on, monkeypatch):
+    item = _store_do(lambda s: ap.queue(s, "fake_write", "p", {"x": 1}, timeout=30.0))
+
+    def waiter():
+        _store_do(lambda s: gate._wait(s, "fake_write", item.id))
+
+    monkeypatch.setattr(gate, "WAIT_SECONDS", 0.3)
+    early = threading.Thread(target=waiter)
+    early.start()
+    time.sleep(0.1)
+    monkeypatch.setattr(gate, "WAIT_SECONDS", 5.0)
+    later = threading.Thread(target=waiter)  # same id, later deadline
+    later.start()
+    early.join(5)  # the early wait timed out first
+    assert item.id in gate.waiting_items()
+    _store_do(
+        lambda s: ap.transition(
+            s, ap._raw(item.id), ap.STATUS_PENDING, ap.STATUS_EXPIRED, work=True
+        )
+    )
+    later.join(5)
+    assert not later.is_alive() and gate.waiting_items() == {}

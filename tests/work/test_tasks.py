@@ -110,3 +110,14 @@ def test_open_manager_closes(tmp_path, monkeypatch):
         with tasks.open_manager(Cfg):
             raise RuntimeError("boom")
     assert len(closed) == 2
+
+
+def test_who_checked_and_no_op_not_logged(work_on, m):
+    with pytest.raises(tasks.TaskError):
+        tasks.add_task(m, "x", who="robot")
+    assert tasks.list_tasks(m) == [] and _lines() == []
+    t = tasks.add_task(m, "x", project="P")
+    with pytest.raises(tasks.TaskError):
+        tasks.update_task(m, t["id"], status="active", who="robot")
+    assert tasks.update_task(m, t["id"], project="P", status="pending") == t
+    assert len(_lines()) == 1

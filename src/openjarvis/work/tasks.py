@@ -10,7 +10,7 @@ import re
 import threading
 from contextlib import contextmanager
 from datetime import date
-from typing import Any, Iterator, Optional, TypeVar
+from typing import Any, Iterator, Literal, Optional, TypeVar, get_args
 
 from openjarvis.agents.manager import AgentManager
 from openjarvis.core.paths import get_config_dir
@@ -20,6 +20,7 @@ from openjarvis.work.policy import work_mode
 AGENT_NAME = "Work Assistant"
 STATUSES = ("pending", "active", "waiting", "completed")
 T = TypeVar("T")
+Who = Literal["user", "assistant", "system"]
 # ponytail: per-process lock; across processes "oldest wins" heals duplicates.
 _LOCK = threading.Lock()
 
@@ -74,6 +75,11 @@ def _check_due(due: Optional[str]) -> None:
         raise TaskError(f"Due date {due!r} must be YYYY-MM-DD") from None
 
 
+def _check_who(who: str) -> None:
+    if who not in get_args(Who):
+        raise TaskError(f"Unknown actor {who!r}")
+
+
 def _clean(description: str) -> str:
     text = (description or "").strip()
     if not text:
@@ -100,8 +106,9 @@ def add_task(
     *,
     project: str = "",
     due: Optional[str] = None,
-    who: str = "assistant",
+    who: Who = "assistant",
 ) -> dict:
+    _check_who(who)
     text = _clean(description)
     _check_due(due)
     progress = {"project": project}
@@ -109,7 +116,7 @@ def add_task(
         progress["due"] = due
     task = manager.create_task(work_agent_id(manager), text)
     task = manager.update_task(task["id"], progress=progress)
-    activity.log(who, "task", f"Added task: {text}")  # type: ignore[arg-type]
+    activity.log(who, "task", f"Added task: {text}")
     return task
 
 
@@ -121,18 +128,19 @@ def update_task(
     description: Optional[str] = None,
     project: Optional[str] = None,
     due: Optional[str] = None,
-    who: str = "assistant",
+    who: Who = "assistant",
 ) -> dict:
     """Change a Work Assistant task. ``due=""`` clears the due date."""
+    _check_who(who)
     _check_status(status)
     _check_due(due)
     task = next((t for t in list_tasks(manager) if t["id"] == task_id), None)
     if task is None:
         raise TaskError(f"No work task {task_id!r}")
     changes: dict[str, Any] = {}
-    if description is not None:
+    if description is not None and _clean(description) != task["description"]:
         changes["description"] = _clean(description)
-    if status is not None:
+    if status is not None and status != task["status"]:
         changes["status"] = status
     progress = dict(task["progress"])
     if project is not None:
@@ -143,8 +151,10 @@ def update_task(
         progress["due"] = due
     if progress != task["progress"]:
         changes["progress"] = progress
+    if not changes:
+        return task
     task = manager.update_task(task_id, **changes)
-    activity.log(who, "task", f"Changed task: {task['description']}")  # type: ignore[arg-type]
+    activity.log(who, "task", f"Changed task: {task['description']}")
     return task
 
 
