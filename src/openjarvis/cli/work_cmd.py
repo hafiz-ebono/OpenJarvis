@@ -402,8 +402,13 @@ def sources_cmd(name: str | None, mode: str | None) -> None:
     if not name:
         if not work_mode():
             raise click.ClickException("Work mode is off; run uv run jarvis work setup")
-        for source, current in work_sources.source_modes().items():
-            click.echo(f"{source}: {current}")
+        for h in work_sources.source_health():
+            line = f"{h.name}: {h.mode}"
+            if h.state != "off":
+                line += f", {h.state}: {h.detail}"
+            if h.checked_at:
+                line += f" (checked {h.checked_at})"
+            click.echo(line)
         return
     for line in work_sources.set_mode(name, mode) or [f"{name} is already {mode}."]:
         click.echo(line)

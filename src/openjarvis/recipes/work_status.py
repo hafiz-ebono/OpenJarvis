@@ -27,8 +27,24 @@ from openjarvis.tools.work_assistant_tools import (
     build_work_tools,
     close_mcp_clients,
 )
+from openjarvis.work.policy import WorkModeError, work_mode
+from openjarvis.work.sources import (
+    read_sources,
+    record_result,
+    safe_reason,
+    source_modes,
+    status_reason,
+)
 
 SOURCES = ("mail", "Trello", "Drive", "git", "Claude sessions")
+# Display name -> work source name (work-sources.toml, health records).
+SOURCE_NAMES = {
+    "mail": "mail",
+    "Trello": "trello",
+    "Drive": "gdrive",
+    "git": "repos",
+    "Claude sessions": "claude_sessions",
+}
 READ_ONLY_EXTRAS = ("git_status", "git_diff", "git_log", "retrieval")
 _ALLOWED = TRELLO_READ_TOOLS | set(READ_ONLY_EXTRAS)
 _FORBIDDEN = TRELLO_WRITE_TOOLS | APPROVAL_TOOLS | {MAIL_DRAFT_TOOL, "git_commit"}
@@ -135,13 +151,6 @@ def _reason(exc: BaseException) -> str:
     return "sync error"
 
 
-def _status_reason(text: str) -> str:
-    low = text.lower()
-    if re.search(r"auth|login|password|credential", low):
-        return "login failed"
-    return "timeout" if re.search(r"time", low) else "sync error"
-
-
 def probe_imap_login(conn: Any) -> None:
     """LOGIN then logout, via the same path mail_draft uses. Fixed reasons only."""
     try:
@@ -182,7 +191,7 @@ def _docs(
         docs = list(conn.sync(since=since))
         err = getattr(conn.sync_status(), "error", None)
         if err:  # only some connectors expose this
-            raise RuntimeError(_status_reason(str(err)))
+            raise RuntimeError(status_reason(str(err)))
         # The real IMAP sync() swallows login failures and flips this flag.
         if not conn.is_connected():
             raise RuntimeError("login failed")
@@ -264,6 +273,10 @@ def run_status(
     summarize: Callable[[str], str] = _ask,
     tools: Optional[list] = None,
 ) -> str:
+    # Work mode: modes read once, before anything runs; a bad file raises here.
+    modes = source_modes(config) if work_mode(config) else None
+    if modes is not None and not repos:
+        repos = read_sources().get("repos", [])
     owned = tools is None  # we built them, so we close their MCP clients
     tools = status_tools(config) if owned else tools
     try:
@@ -272,13 +285,25 @@ def run_status(
         material: Dict[str, str] = {}
         failed = []
         for name in SOURCES:
+            source = SOURCE_NAMES[name]
+            if modes is not None and modes[source] == "off":
+                material[name] = "off (not used)"
+                continue
             try:
                 material[name] = collectors[name](since, tools) or "(nothing new)"
+            except WorkModeError:
+                raise
             except Exception as exc:  # isolate each source
                 # only our own RuntimeError text is shown; others may echo secrets
-                line = f"{name} unavailable: {type(exc).__name__}: {_safe(exc)}"
+                shown = _safe(exc) if modes is None else safe_reason(exc)
+                line = f"{name} unavailable: {type(exc).__name__}: {shown}"
                 failed.append(line)
                 material[name] = line
+                if modes is not None:
+                    record_result(source, False, shown)
+            else:
+                if modes is not None:
+                    record_result(source, True)
     finally:
         if owned:
             close_mcp_clients(tools)

@@ -9,6 +9,7 @@ message.
 from __future__ import annotations
 
 import importlib.util
+import json
 import os
 import shutil
 import stat
@@ -24,7 +25,7 @@ from openjarvis.core.paths import get_config_dir, get_config_path
 from openjarvis.work import sources as src
 from openjarvis.work.files import WORK_SETTINGS, config_target, env_path, read_env
 from openjarvis.work.free_list import FREE_BUILTINS, FREE_WHEN_USER_PRESENT
-from openjarvis.work.policy import work_mode
+from openjarvis.work.policy import google_scope_is_read_only, work_mode
 
 STATIC_INDEX = Path(openjarvis.__file__).parent / "server" / "static" / "index.html"
 ENGINES_JS = Path(__file__).parents[3] / "scripts" / "work_assistant" / "engines.js"
@@ -124,6 +125,54 @@ def _claude_live(key: str, env_linked: bool) -> Check:
     return Check(name, "PASS", "one tiny Claude call worked.")
 
 
+def _indexed_sources() -> list[str]:
+    """``source`` names in the default knowledge index; never creates it."""
+    from openjarvis.connectors.store import KnowledgeStore
+    from openjarvis.core import config as core_config
+
+    path = core_config.DEFAULT_CONFIG_DIR / "knowledge.db"
+    if not path.exists():
+        return []
+    store = KnowledgeStore(db_path=path)
+    try:
+        return store.distinct_sources()
+    finally:
+        store.close()
+
+
+def _google_sign_in() -> Check | None:
+    """WARN when a saved Google sign-in has no recorded scope or a broad one."""
+    from openjarvis.connectors.oauth import OAUTH_PROVIDERS
+
+    folder = get_config_dir() / "connectors"
+    found = broad = False
+    for filename in OAUTH_PROVIDERS["google"].credential_files:
+        path = folder / filename
+        if not path.is_file():
+            continue
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            broad = found = True  # cannot tell what it allows
+            continue
+        if not isinstance(data, dict):
+            continue
+        if not (data.get("access_token") or data.get("refresh_token")):
+            continue  # client id and secret only: no sign-in
+        found = True
+        scopes = str(data.get("scope") or "").split()
+        if not scopes or not all(google_scope_is_read_only(s) for s in scopes):
+            broad = True
+    if broad:
+        return Check(
+            "google sign-in",
+            "WARN",
+            "reconnect Google (uv run jarvis work setup): "
+            "the saved sign-in may allow changes",
+        )
+    return Check("google sign-in", "PASS", "read-only.") if found else None
+
+
 def folder_loose() -> bool:
     """Whether the config folder is open to others. Call before ``load_config``,
     which makes the folder 0700 itself and would hide the problem."""
@@ -216,7 +265,6 @@ def run_checks(
     else:
         add(Check("Rust extension", "PASS", "built."))
 
-    choices = src.read_sources()  # a bad file raises WorkModeError
     live_sources = live
     if live and (routed := _routed()):
         live_sources = False
@@ -227,11 +275,25 @@ def run_checks(
                 f"skipped while {', '.join(routed)} is set.",
             )
         )
-    for name in src.SOURCES:
-        if choices.get(name) in (None, "off", []):
-            continue
-        result = src.status(name, choices, live=live_sources)
-        add(Check(f"{name} source", "PASS" if result.ok else "WARN", result.message))
+    # A bad sources file raises WorkModeError; [] with work mode off.
+    health = src.source_health(config, live=live_sources)
+    for h in health:
+        ok = h.state in ("off", "ok")
+        add(Check(f"{h.name} source", "PASS" if ok else "WARN", h.detail))
+    indexed = set(_indexed_sources())
+    for h in health:
+        if h.mode == "off" and indexed & set(src.INDEX_SOURCES.get(h.name, ())):
+            add(
+                Check(
+                    "indexed off source",
+                    "FAIL",
+                    f"{h.name}; run uv run jarvis work start or "
+                    f"uv run jarvis work sources {h.name} off",
+                )
+            )
+    google = _google_sign_in()
+    if google:
+        add(google)
 
     if importlib.util.find_spec("faster_whisper") is None:
         add(Check("speech", "WARN", f"faster-whisper not installed; {_INSTALL}"))

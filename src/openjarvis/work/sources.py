@@ -10,13 +10,16 @@ import http.client
 import imaplib
 import json
 import os
+import re
 import sqlite3
 import urllib.error
 import urllib.request
 from collections.abc import MutableMapping
+from contextlib import closing
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Optional
+from typing import TYPE_CHECKING, Any, Literal, Optional
 
 import tomlkit
 import tomllib
@@ -601,7 +604,140 @@ def set_mode(name: str, mode: str, *, purge=purge_off_sources) -> list[str]:
     return lines
 
 
+# -- health (S4-R10) -------------------------------------------------------------
+
+FIXED_REASONS = frozenset(
+    {"login failed", "timeout", "network error", "sync error", "not connected", "off"}
+)
+
+
+@dataclass(frozen=True)
+class SourceHealth:
+    name: str
+    mode: str
+    state: Literal["off", "ok", "failed", "not set up"]
+    detail: str  # a fixed reason or a stage 2 status message; never error text
+    checked_at: str | None
+
+
+def health_path() -> Path:
+    return get_config_dir() / "work-source-health.json"
+
+
+def status_reason(text: str) -> str:
+    """Fixed reason for a connector's saved error text (never the text itself)."""
+    low = text.lower()
+    if re.search(r"auth|login|password|credential|401|403|unauthor", low):
+        return "login failed"
+    return "timeout" if re.search(r"time", low) else "sync error"
+
+
+def safe_reason(exc: BaseException) -> str:
+    """Fixed reason for *exc*: only our own fixed ``RuntimeError`` texts pass."""
+    if isinstance(exc, RuntimeError):
+        return str(exc) if str(exc) in FIXED_REASONS else "sync error"
+    from openjarvis.recipes.work_status import _reason  # lazy: it imports us
+
+    return _reason(exc)
+
+
+def _read_health() -> dict[str, dict]:
+    path = health_path()
+    _refuse_symlink(path)
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError):  # a damaged record is no record; never a mode
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    return {k: v for k, v in data.items() if k in SOURCES and isinstance(v, dict)}
+
+
+def record_result(name: str, ok: bool, reason: str = "") -> None:
+    """Save the last ``run_status`` result of *name* (0600, written whole)."""
+    data = _read_health()
+    data[name] = {
+        "ok": ok,
+        "reason": "" if ok else (reason if reason in FIXED_REASONS else "sync error"),
+        "at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+    }
+    path = health_path()
+    _refuse_symlink(path)
+    secure_write_text(path, json.dumps(data, indent=2), mode=0o600)
+
+
+def _checkpoint_errors() -> dict[str, str] | None:
+    """Connector id -> saved sync error text; ``None`` if the DB cannot be read."""
+    from openjarvis.connectors import sync_engine
+
+    db = sync_engine.DEFAULT_CONFIG_DIR / "sync_state.db"
+    if not db.exists():
+        return {}
+    try:
+        with closing(sqlite3.connect(f"{db.as_uri()}?mode=ro", uri=True)) as conn:
+            rows = conn.execute(
+                "SELECT connector_id, error FROM sync_state "
+                "WHERE error IS NOT NULL AND error != ''"
+            ).fetchall()
+    except sqlite3.Error:
+        return None
+    return dict(rows)
+
+
+def source_health(config: Any = None, *, live: bool = False) -> list[SourceHealth]:
+    """Health of every source, in ``SOURCES`` order; ``[]`` with work mode off.
+
+    ``failed`` if a connector's saved sync error or the last recorded result
+    failed. A bad sources file raises ``WorkModeError``. ``live`` also runs the
+    stage 2 live test of a source that is set up.
+    """
+    if not work_mode(config):
+        return []
+    choices = read_sources()
+    modes = modes_of(choices)
+    errors = _checkpoint_errors()
+    recorded = _read_health()
+    out = []
+    for name in SOURCES:
+        mode = modes[name]
+        if mode == "off":
+            out.append(SourceHealth(name, mode, "off", "off", None))
+            continue
+        rec = recorded.get(name, {})
+        at = rec.get("at") if isinstance(rec.get("at"), str) else None
+        offline = status(name, choices)
+        if not offline.ok:
+            out.append(SourceHealth(name, mode, "not set up", offline.message, at))
+            continue
+        ids = CONNECTORS.get(name, ())
+        if errors is None and ids:
+            reason = "sync error"
+        else:
+            saved = [(errors or {}).get(c) for c in ids]
+            reason = next((status_reason(str(e)) for e in saved if e), "")
+        if not reason and rec and rec.get("ok") is not True:
+            r = rec.get("reason")
+            reason = r if r in FIXED_REASONS else "sync error"
+        if reason:
+            out.append(SourceHealth(name, mode, "failed", reason, at))
+            continue
+        if live and not (result := status(name, choices, live=True)).ok:
+            out.append(SourceHealth(name, mode, "failed", result.message, at))
+            continue
+        out.append(SourceHealth(name, mode, "ok", offline.message, at))
+    return out
+
+
 __all__ = [
+    "FIXED_REASONS",
+    "SourceHealth",
+    "health_path",
+    "record_result",
+    "safe_reason",
+    "source_health",
+    "status_reason",
     "CONNECTORS",
     "NOT_CLEARED",
     "RESTART",

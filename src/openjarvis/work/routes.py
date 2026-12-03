@@ -7,6 +7,7 @@ the work store; the rest stay in the upstream store.
 
 from __future__ import annotations
 
+from dataclasses import asdict
 from datetime import datetime, timezone
 from typing import Any
 
@@ -18,9 +19,9 @@ from openjarvis.tools.approval_store import (
     STATUS_PENDING,
     ApprovalStore,
 )
-from openjarvis.work import activity, gate, runner, tasks
+from openjarvis.work import activity, gate, runner, sources, tasks
 from openjarvis.work import approvals as ap
-from openjarvis.work.policy import work_mode
+from openjarvis.work.policy import WorkModeError, work_mode
 
 router = APIRouter()
 _BUSY = "Approvals are busy, try again."
@@ -85,6 +86,17 @@ def work_state(request: Request) -> dict[str, Any]:
             for i, t in gate.waiting_items().items()
         ],
     }
+
+
+@router.get("/v1/work/sources")
+def work_sources() -> dict[str, Any]:
+    """Health of every work source; an invalid sources file is a 500 with its
+    message (shown on the Work page), never a fallback."""
+    try:
+        health = sources.source_health()  # [] with work mode off
+    except WorkModeError as exc:
+        raise HTTPException(status_code=500, detail=exc.message) from None
+    return {"sources": [asdict(h) for h in health]}
 
 
 def mount(app: Any) -> None:
