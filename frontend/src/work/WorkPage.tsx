@@ -16,7 +16,7 @@ import {
   type WorkTask,
 } from './api';
 import { ApprovalCard } from './ApprovalCard';
-import { byStatus, COLUMNS, pollEveryMs, projectProgress, workItems } from './logic';
+import { byStatus, COLUMNS, hhmm, pollEveryMs, projectProgress, tabVisible, workItems } from './logic';
 
 const TITLES: Record<WorkTask['status'], string> = {
   pending: 'To do',
@@ -101,7 +101,7 @@ export function WorkView(props: {
           ) : (
             <div className="flex flex-col gap-2">
               {items.map((a) => (
-                <ApprovalCard key={a.id} item={a} until={waiting.get(a.id)} onDecided={props.onDecided} />
+                <ApprovalCard key={a.id} item={a} until={waiting.has(a.id) ? hhmm(waiting.get(a.id) as string) : undefined} onDecided={props.onDecided} />
               ))}
             </div>
           )}
@@ -186,8 +186,6 @@ export function WorkView(props: {
 
 const NAV = { path: '/work', icon: Briefcase, label: 'Work' } as const;
 const POLL_MS = 5000;
-
-export const tabVisible = () => typeof document === 'undefined' || document.visibilityState !== 'hidden';
 
 export function workNotice(enabled: boolean | 'unreadable' | null): string | null {
   if (enabled === 'unreadable') return 'Work mode setting is unreadable (run `uv run jarvis work doctor`)';

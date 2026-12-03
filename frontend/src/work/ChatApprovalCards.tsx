@@ -3,8 +3,7 @@ import { fetchPendingApprovals } from '../lib/api';
 import { useAppStore } from '../lib/store';
 import { fetchWorkState, workEnabled, WorkSettingError, type WorkApproval } from './api';
 import { ApprovalCard } from './ApprovalCard';
-import { chatCards, pollEveryMs } from './logic';
-import { tabVisible } from './WorkPage';
+import { chatCards, hhmm, pollEveryMs, tabVisible } from './logic';
 
 type Card = { item: WorkApproval; until: string };
 
@@ -29,8 +28,6 @@ export const keepDecided = (prev: Card[], fresh: Card[], results: Record<string,
   ...prev.filter((c) => results[c.item.id] && !fresh.some((f) => f.item.id === c.item.id)),
 ];
 
-const hhmm = (iso: string) =>
-  new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
 
 export function ChatCardsView({
   cards,

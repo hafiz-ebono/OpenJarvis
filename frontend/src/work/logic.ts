@@ -37,3 +37,8 @@ export function chatCards(pending: WorkApproval[], waiting: WorkState['waiting']
 
 export const pollEveryMs = (o: { enabled: boolean; active: boolean; ms: number }) =>
   o.enabled && o.active ? o.ms : null;
+
+export const tabVisible = () => typeof document === 'undefined' || document.visibilityState !== 'hidden';
+
+export const hhmm = (iso: string) =>
+  new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });

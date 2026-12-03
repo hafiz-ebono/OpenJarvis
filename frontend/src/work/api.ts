@@ -43,16 +43,18 @@ export async function fetchWorkState(): Promise<WorkState | null> {
   return res.json();
 }
 
-let cached: boolean | undefined;
-// Only a clear 200 or 404 is cached; anything else fails closed as 'unreadable'.
-export async function workEnabled(): Promise<boolean | 'unreadable'> {
-  if (cached !== undefined) return cached;
-  try {
-    cached = (await fetchWorkState()) !== null;
-    return cached;
-  } catch {
-    return 'unreadable';
-  }
+let inflight: Promise<boolean | 'unreadable'> | undefined;
+// Callers share one request. Only a clear 200 or 404 stays cached; anything
+// else fails closed as 'unreadable' and is retried by the next call.
+export function workEnabled(): Promise<boolean | 'unreadable'> {
+  inflight ??= fetchWorkState().then(
+    (s) => s !== null,
+    () => {
+      inflight = undefined;
+      return 'unreadable' as const;
+    },
+  );
+  return inflight;
 }
 
 export async function fetchSourceHealth(): Promise<SourceHealth[] | null> {

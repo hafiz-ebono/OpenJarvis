@@ -31,6 +31,12 @@ describe('work api', () => {
     const m = await load();
     await expect(m.fetchWorkState()).rejects.toBeInstanceOf(m.WorkSettingError);
   });
+  it('workEnabled shares one request between simultaneous callers', async () => {
+    fetchMock.mockResolvedValue(json(404));
+    const m = await load();
+    expect(await Promise.all([m.workEnabled(), m.workEnabled()])).toEqual([false, false]);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
   it('workEnabled does not cache a network error', async () => {
     const m = await load();
     fetchMock.mockRejectedValueOnce(new Error('net'));

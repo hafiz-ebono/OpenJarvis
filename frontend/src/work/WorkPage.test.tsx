@@ -14,8 +14,8 @@ vi.mock('sonner', () => ({ toast: { error: vi.fn() } }));
 
 import type { WorkApproval, WorkState, WorkTask } from './api';
 import { ApprovalCard, decisionResult } from './ApprovalCard';
-import { pollEveryMs } from './logic';
-import { tabVisible, WorkView, workNavItem, workNotice } from './WorkPage';
+import { pollEveryMs, tabVisible } from './logic';
+import { WorkView, workNavItem, workNotice } from './WorkPage';
 
 const state: WorkState = {
   agent_id: 'a1',
