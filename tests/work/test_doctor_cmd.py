@@ -16,7 +16,7 @@ from click.testing import CliRunner
 
 from openjarvis.cli import work_cmd
 from openjarvis.core.paths import get_config_path
-from openjarvis.work import doctor
+from openjarvis.work import doctor, sources
 from openjarvis.work.files import WORK_SETTINGS, env_path
 
 CLAUDE = "sk-ant-TESTSECRET-1"
@@ -150,6 +150,7 @@ def test_doctor_never_prints_secrets(home, monkeypatch, caplog):
     caplog.set_level(logging.DEBUG)
     (home / "work-sources.toml").write_text('mail = "read"\ntrello = "read"\n')
     os.chmod(home / "work-sources.toml", 0o600)
+    sources.reconcile_config()  # as start or setup leaves it
     (home / "connectors").mkdir(mode=0o700)
     imap = home / "connectors" / "imap.json"
     imap.write_text(
@@ -278,7 +279,8 @@ def test_loose_folder_fails(home, monkeypatch):
 
 def test_warnings_do_not_fail(home, monkeypatch, caplog):
     caplog.set_level(logging.DEBUG)
-    _config("agent", "tools", "git_status,web_search")(home, monkeypatch)
+    base = WORK_SETTINGS["agent"]["tools"]
+    _config("agent", "tools", f"{base},web_search")(home, monkeypatch)
     monkeypatch.setitem(sys.modules, "openjarvis_rust", None)
     monkeypatch.setenv("ANTHROPIC_API_KEY", SHELL_CLAUDE)
     result = _doctor(monkeypatch, npm="11.12.1")
@@ -356,6 +358,7 @@ def test_live_mail_failure_warns(home, monkeypatch, caplog):
 
     (home / "work-sources.toml").write_text('mail = "read"\n')
     os.chmod(home / "work-sources.toml", 0o600)
+    sources.reconcile_config()  # as start or setup leaves it
     (home / "connectors").mkdir(mode=0o700)
     imap = home / "connectors" / "imap.json"
     imap.write_text(
@@ -396,6 +399,7 @@ def test_help_says_what_doctor_changes(home):
 def test_proxy_skips_live_source_tests(home, monkeypatch):
     (home / "work-sources.toml").write_text('trello = "read"\n')
     os.chmod(home / "work-sources.toml", 0o600)
+    sources.reconcile_config()  # as start or setup leaves it
     opened: list = []
     monkeypatch.setattr(
         "urllib.request.urlopen", lambda req, timeout: opened.append(req)

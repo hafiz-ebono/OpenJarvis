@@ -76,6 +76,11 @@ class EmailChannel(BaseChannel):
 
     def connect(self) -> None:
         """Start IMAP polling for incoming messages (if configured)."""
+        from openjarvis.work.policy import refuse_in_work_mode
+
+        refuse_in_work_mode(
+            "email channel", "reads your mail outside the source switches"
+        )
         if not self._smtp_host or not self._username:
             logger.warning("Email channel not fully configured")
             self._status = ChannelStatus.ERROR

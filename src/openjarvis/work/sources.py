@@ -402,6 +402,13 @@ NOT_CLEARED = (
     "Deleted text is fully cleared from disk at the next "
     "`uv run jarvis work start` (start purges before serving)."
 )
+NOT_REMOVED = (
+    "Indexed content of off sources is removed at the next "
+    "`uv run jarvis work start` (start purges before serving)."
+)
+_NOT_SCRUBBED = "deleted, but the index is in use: not yet cleared from disk"
+DRIFT = "config does not match work sources; run: uv run jarvis work start (or setup)"
+UPLOAD_SOURCE = "upload"  # pasted and uploaded files (server/upload_router.py)
 TOOLS_OVERRIDE = "[tools] enabled overrides [agent] tools; remove it or edit it by hand"
 
 
@@ -530,9 +537,9 @@ def purge_off_sources(
                 busy = conn.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0]
                 if busy:
                     raise sqlite3.OperationalError("database is locked")
-            except sqlite3.OperationalError:
+            except sqlite3.OperationalError as exc:
                 secure_write_text(pending, "", mode=0o600)
-                raise
+                raise sqlite3.OperationalError(_NOT_SCRUBBED) from exc
             pending.unlink(missing_ok=True)
         else:
             conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
@@ -540,6 +547,58 @@ def purge_off_sources(
         if own:
             store.close()
     return removed
+
+
+def locked_purge_line(exc: sqlite3.OperationalError) -> str:
+    """What to print when a purge met a lock (a running server); else re-raise."""
+    if str(exc) == _NOT_SCRUBBED:
+        return NOT_CLEARED
+    if "locked" in str(exc) or "busy" in str(exc):
+        return NOT_REMOVED
+    raise exc
+
+
+def _plan_tools(modes: dict[str, str]) -> tuple[Path, Any, list, bool]:
+    """The config with ``[agent] tools`` and the Trello entry set for *modes*."""
+    target = config_target()
+    doc, _ = plan_config(target, {})
+    tools = {"agent": {"tools": agent_tools(modes, current_tools(doc))}}
+    doc, changes = plan_config(target, tools)
+    return target, doc, changes, apply_trello(doc, modes["trello"])
+
+
+def config_drift() -> bool:
+    """Work mode: the tool config does not match the sources file (C1)."""
+    if not work_mode():
+        return False
+    _, _, changes, trello_changed = _plan_tools(source_modes())
+    return bool(changes or trello_changed)
+
+
+def reconcile_config() -> list[str]:
+    """Make the tool config match the sources file; the lines to print."""
+    if not work_mode():
+        return []
+    target, doc, changes, trello_changed = _plan_tools(source_modes())
+    if not (changes or trello_changed):
+        return []
+    backup = write_config(target, doc)
+    line = f"Tool config updated to match work sources: {target}"
+    return [line + (f" (backup: {backup})" if backup else "")]
+
+
+def searchable(results: list) -> list:
+    """Work mode: only results from on sources and uploads (I2)."""
+    if not work_mode():
+        return results
+    modes = source_modes()
+    allowed = {UPLOAD_SOURCE}
+    for name, ids in INDEX_SOURCES.items():
+        if modes[name] != "off":
+            allowed.update(ids)
+    # ponytail: filtered after top_k, so fewer results can come back; pass the
+    # allowed sources into the store query if that matters.
+    return [r for r in results if (r.source or r.metadata.get("source", "")) in allowed]
 
 
 def set_mode(name: str, mode: str, *, purge=purge_off_sources) -> list[str]:
@@ -595,9 +654,7 @@ def set_mode(name: str, mode: str, *, purge=purge_off_sources) -> list[str]:
     try:
         removed = purge()
     except sqlite3.OperationalError as exc:
-        if "locked" not in str(exc) and "busy" not in str(exc):
-            raise
-        lines.append(NOT_CLEARED)
+        lines.append(locked_purge_line(exc))
         return lines
     if removed:
         lines.append(f"Removed {removed} indexed items of sources that are off.")
@@ -764,7 +821,13 @@ __all__ = [
     "source_health",
     "status_reason",
     "CONNECTORS",
+    "DRIFT",
     "NOT_CLEARED",
+    "NOT_REMOVED",
+    "config_drift",
+    "locked_purge_line",
+    "reconcile_config",
+    "searchable",
     "RESTART",
     "TOOLS_OVERRIDE",
     "agent_tools",

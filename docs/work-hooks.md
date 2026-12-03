@@ -213,6 +213,7 @@ off none of these hooks act.
 | `tools/digest_collect.py` | `DigestCollectTool.execute`, first lines of the source loop | `work.sources.source_enabled` (an off source, or a connector that is no work source, is skipped with `Connector '<id>' is off`) | `test_source_modes.py::test_digest_collect_skips_off_source`, `test_source_modes.py::test_digest_collect_skips_unmapped_in_work_mode` (off: `test_source_modes.py::test_digest_collect_work_off_unchanged`) |
 | `tools/work_assistant_tools.py` | `build_work_tools`, work mode and interactive only | `work.sources.proposes("trello")` before loading the Trello writes, and `proposes("mail")` before adding `save_mail_draft` (a source on `read` gets no write tools) | `test_source_switch.py::test_terminal_tools_follow_modes` (off: `test_source_switch.py::test_terminal_tools_work_off_unchanged`) |
 | `security/file_policy.py` | `is_sensitive_file` (existing `is_work_secret` hook) | `is_work_secret` also refuses the Claude sessions folder (`~/.claude/projects`) while `claude_sessions` is off | `test_source_switch.py::test_off_sessions_not_readable` (off: `test_source_switch.py::test_sessions_readable_with_work_off`) |
+| `tools/knowledge_search.py` | `KnowledgeSearchTool.execute`, after retrieval | `work.sources.searchable` (work mode: only results from sources that are on, plus `upload`) | `test_source_drift.py::test_search_skips_off_and_other_sources` (off: `test_source_drift.py::test_search_unchanged_with_work_off`) |
 
 ## Google sign-in
 
@@ -231,6 +232,7 @@ scopes are unchanged.
 | `server/connectors_router.py` | `oauth_start` | `consent_scopes` | `test_google_scopes.py::test_router_oauth_start_is_read_only` (off: `test_google_scopes.py::test_router_oauth_start_work_off_unchanged`) |
 | `server/connectors_router.py` | `oauth_callback` | `scope` payload key | `test_google_scopes.py::test_granted_scope_saved_by_router` |
 | `channels/gmail.py` | `GmailChannel.connect`, first line | `refuse_in_work_mode("gmail channel", "needs permission to send and change your mail")` | `test_google_scopes.py::test_gmail_channel_refused_in_work_mode` (off: `test_google_scopes.py::test_gmail_channel_work_off_passes_guard`) |
+| `channels/email_channel.py` | `EmailChannel.connect`, first line | `refuse_in_work_mode("email channel", "reads your mail outside the source switches")` | `test_source_drift.py::test_email_channel_refused_in_work_mode` (off: `test_source_drift.py::test_email_channel_unchanged_with_work_off`) |
 
 ## Work page
 

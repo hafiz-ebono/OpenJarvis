@@ -183,25 +183,33 @@ def refuse_in_work_mode(
 
 
 def prepare_server(config: Any) -> None:
-    """In work mode: load the work env file and insist on a server API key."""
+    """In work mode: load the work env file, refuse a tool config that does not
+    match the work sources, and insist on a server API key."""
     if not work_mode(config):
         return
     from openjarvis.recipes.work_status import load_work_env  # heavy import
 
     load_work_env()
+    if not _server_key_set():
+        raise WorkModeError(
+            "Work mode: no access key (OPENJARVIS_API_KEY) in the env file. "
+            "Run: uv run jarvis work setup"
+        )
+    from openjarvis.work.sources import DRIFT, config_drift  # sources imports us
+
+    if config_drift():
+        raise WorkModeError(DRIFT)
+
+
+def _server_key_set() -> bool:
     if os.environ.get("OPENJARVIS_API_KEY"):
-        return
+        return True
     try:
         # The same file ``serve`` reads the key from, not OPENJARVIS_CONFIG.
         with open(get_config_dir() / "config.toml", "rb") as fh:
-            if tomllib.load(fh)["server"]["auth"]["api_key"]:
-                return
+            return bool(tomllib.load(fh)["server"]["auth"]["api_key"])
     except (OSError, ValueError, KeyError, TypeError):
-        pass
-    raise WorkModeError(
-        "Work mode: no access key (OPENJARVIS_API_KEY) in the env file. "
-        "Run: uv run jarvis work setup"
-    )
+        return False
 
 
 def require_local_ollama_host(host: str) -> None:

@@ -16,6 +16,7 @@ import os
 import re
 import secrets
 import socket
+import sqlite3
 import subprocess
 import sys
 import threading
@@ -118,9 +119,19 @@ def run_start(
     if not work_mode(config):
         click.echo("Work mode is off; run uv run jarvis work setup")
         return 1
+    # Before prepare_server and doctor, which refuse a drifted tool config.
+    for line in sources.reconcile_config():
+        click.echo(line)
     prepare_server(config)  # WorkModeError (no access key) stops here
     # Before doctor, which fails while an off source is still indexed.
-    sources.purge_off_sources()
+    try:
+        sources.purge_off_sources()
+    except sqlite3.Error:  # fail closed: no server over a half-cleaned index
+        click.echo(
+            "Not safe to start: the knowledge index is in use or unreadable; "
+            "stop any running server and run uv run jarvis work start again"
+        )
+        return 1
     failed = [
         c.name
         for c in doctor.run_checks(config, folder_was_loose=was_loose)

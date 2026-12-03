@@ -239,6 +239,7 @@ def run_setup(
         click.echo(f"Config written: {target}")
         if backup:
             click.echo(f"Backup: {backup}")
+            click.echo(src.RESTART)  # a server may be running with old tools
 
     # (6) Connection tests; a failure never stops setup.
     for test in tests:
@@ -251,9 +252,7 @@ def run_setup(
     try:
         removed = src.purge_off_sources()
     except sqlite3.OperationalError as exc:  # a running server holds the index
-        if "locked" not in str(exc) and "busy" not in str(exc):
-            raise
-        click.echo(src.NOT_CLEARED)
+        click.echo(src.locked_purge_line(exc))
     else:
         if removed:
             click.echo(f"Removed {removed} indexed items of sources that are off.")

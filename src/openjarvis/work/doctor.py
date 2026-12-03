@@ -26,7 +26,11 @@ import openjarvis
 from openjarvis.core.paths import get_config_dir, get_config_path
 from openjarvis.work import sources as src
 from openjarvis.work.files import WORK_SETTINGS, config_target, env_path, read_env
-from openjarvis.work.free_list import FREE_BUILTINS, FREE_WHEN_USER_PRESENT
+from openjarvis.work.free_list import (
+    FREE_BUILTINS,
+    FREE_WHEN_USER_PRESENT,
+    TRELLO_READ_TOOLS,
+)
 from openjarvis.work.policy import google_scope_is_read_only, work_mode
 
 STATIC_INDEX = Path(openjarvis.__file__).parent / "server" / "static" / "index.html"
@@ -287,8 +291,12 @@ def run_checks(
     for h in health:
         ok = h.state in ("off", "ok")
         add(Check(f"{h.name} source", "PASS" if ok else "WARN", h.detail))
+    if src.config_drift():
+        add(Check("tool config", "FAIL", src.DRIFT))
+    elif health:
+        add(Check("tool config", "PASS", "matches work sources."))
     off = [h.name for h in health if h.mode == "off" and h.name in src.INDEX_SOURCES]
-    indexed = _indexed_sources() if off else []
+    indexed = _indexed_sources() if health else []
     if indexed is None:
         add(Check("indexed off source", "WARN", "index could not be read"))
     for name in off if indexed else ():
@@ -301,6 +309,16 @@ def run_checks(
                     f"uv run jarvis work sources {name} off",
                 )
             )
+    work_ids = {n for ids in src.INDEX_SOURCES.values() for n in ids}
+    others = sorted(set(indexed or ()) - work_ids - {src.UPLOAD_SOURCE})
+    if others:
+        add(
+            Check(
+                "other indexed sources",
+                "WARN",
+                f"{', '.join(others)}; not searched in work mode",
+            )
+        )
     google = _google_sign_in()
     if google:
         add(google)
@@ -312,7 +330,7 @@ def run_checks(
 
     agent_tools = [t.strip() for t in config.agent.tools.split(",") if t.strip()]
     override = [t.strip() for t in config.tools.enabled.split(",") if t.strip()]
-    free = FREE_BUILTINS.keys() | FREE_WHEN_USER_PRESENT.keys()
+    free = FREE_BUILTINS.keys() | FREE_WHEN_USER_PRESENT.keys() | TRELLO_READ_TOOLS
     extra = sorted({t for t in agent_tools + override if t not in free})
     if extra:
         add(Check("tools", "WARN", f"ask for approval: {', '.join(extra)}"))

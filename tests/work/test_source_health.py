@@ -128,6 +128,7 @@ def test_work_mode_error_in_collector_not_swallowed(work_on, set_up):
 
 def test_one_failed_source_others_ok(home, set_up, monkeypatch):  # noqa: F811
     sources.write_sources({"mail": "read", "trello": "read"})
+    sources.reconcile_config()  # as start or setup leaves it
     _run(_cols(mail=_raise(RuntimeError("login failed"))))
     health = _health()
     assert (health["mail"].state, health["mail"].detail) == ("failed", "login failed")
@@ -263,6 +264,7 @@ def test_repos_from_sources_file(work_on, tmp_path):
 
 def test_doctor_fails_when_off_source_still_indexed(home, monkeypatch, tmp_path):  # noqa: F811
     sources.write_sources({"trello": "read"})
+    sources.reconcile_config()
     store = KnowledgeStore(db_path=tmp_path / "knowledge.db")
     store.store("words", source="imap", doc_id="m1", title="T")
     store.close()
@@ -281,6 +283,7 @@ def test_doctor_creates_no_index(home, monkeypatch, tmp_path):  # noqa: F811
 
 def test_doctor_reads_index_without_changing_it(home, monkeypatch, tmp_path):  # noqa: F811
     sources.write_sources({"trello": "read"})
+    sources.reconcile_config()
     store = KnowledgeStore(db_path=tmp_path / "knowledge.db")
     store.store("words", source="slack", doc_id="s1", title="T")
     store.close()
@@ -295,6 +298,7 @@ def test_doctor_reads_index_without_changing_it(home, monkeypatch, tmp_path):  #
 
 def test_doctor_unreadable_index_warns(home, monkeypatch, tmp_path):  # noqa: F811
     sources.write_sources({"trello": "read"})
+    sources.reconcile_config()
     db = tmp_path / "knowledge.db"
     with closing(sqlite3.connect(db)) as conn:  # rollback journal: locks readers
         conn.execute("CREATE TABLE knowledge_chunks (source TEXT)")

@@ -169,6 +169,9 @@ class KnowledgeSearchTool(BaseTool):
                 success=False,
             )
 
+        from openjarvis.work.sources import searchable  # work-mode hook
+
+        results = searchable(results)
         if not results:
             return ToolResult(
                 tool_name="knowledge_search",

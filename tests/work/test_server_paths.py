@@ -12,7 +12,7 @@ from openjarvis.engine.multi import MultiEngine
 from openjarvis.server import cloud_router, routes
 from openjarvis.server.agent_manager_routes import _make_lightweight_system
 from openjarvis.server.models import ChatCompletionRequest
-from openjarvis.work import policy
+from openjarvis.work import policy, sources
 from openjarvis.work.policy import WorkModeError
 
 MODEL = "claude-sonnet-5-5"
@@ -114,6 +114,7 @@ def test_server_key_from_work_env_file(work_on, monkeypatch):
     env = work_on.parent / "env"
     env.write_text("OPENJARVIS_API_KEY=placeholder\n")
     env.chmod(0o600)
+    sources.reconcile_config()  # tools match the (missing: all off) sources
     policy.prepare_server(JarvisConfig())
 
 
@@ -122,6 +123,7 @@ def test_server_key_from_config_file(work_on, monkeypatch):
     work_on.write_text(
         '[work]\nenabled = true\n[server.auth]\napi_key = "placeholder"\n'
     )
+    sources.reconcile_config()
     policy.prepare_server(JarvisConfig())
 
 
@@ -143,6 +145,7 @@ def test_refused_agent_is_not_replaced_by_the_bare_engine(
         "[telemetry]\nenabled = false\n"
         "[agent_manager]\nenabled = false\n"
     )
+    sources.reconcile_config()
     add_engine("cloud", cloud=True, models=[MODEL])
     if not AgentRegistry.contains("openhands"):
         AgentRegistry.register_value("openhands", OpenHandsAgent)

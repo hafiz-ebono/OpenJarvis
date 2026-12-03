@@ -65,11 +65,17 @@ used, and every switch takes effect.
 - Switching a source off removes its indexed content at the next switch, setup
   or start. If a server is holding the index, the content is cleared the next
   time one starts, and doctor says when some remains.
-- Past chats, traces and digests that quoted a source are not purged.
+- Past chats, traces, digests and memory notes (`memory.db`) that quoted a
+  source are not purged.
+- The tool config always follows the sources: if it was edited by hand so it
+  no longer matches, `jarvis serve` refuses and doctor fails;
+  `uv run jarvis work start` (or setup) puts it right.
+- Knowledge search in work mode returns only sources that are on, plus
+  uploads. Doctor warns about other sources still in the index.
 - Google asks for read-only access in work mode. A Google sign-in made before
   this version has wider access: reconnect with `uv run jarvis work setup`.
   Doctor warns until you do.
-- The Gmail channel is refused in work mode.
+- The Gmail and email channels are refused in work mode.
 - Claude chat history skips claude-mem observer sessions.
 - `[tools] enabled` in the config blocks switching modes; remove it first.
 

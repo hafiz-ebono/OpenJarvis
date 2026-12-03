@@ -167,7 +167,7 @@ export function WorkView(props: {
           {props.sourcesError ? (
             <p className="text-sm" style={muted}>{props.sourcesError}</p>
           ) : !sources || sources.length === 0 ? (
-            <p className="text-sm" style={muted}>Source health comes with sources setup</p>
+            <p className="text-sm" style={muted}>No source health to show</p>
           ) : (
             <ul className="text-sm flex flex-col gap-1" style={{ color: 'var(--color-text-secondary)' }}>
               {sources.map((s) => (

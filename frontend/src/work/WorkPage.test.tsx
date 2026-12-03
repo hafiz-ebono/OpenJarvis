@@ -69,9 +69,9 @@ describe('WorkView', () => {
   it('empty approvals say nothing is waiting', () => {
     expect(html({ approvals: [] })).toContain('Nothing is waiting');
   });
-  it('missing source health shows the placeholder', () => {
-    expect(html()).toContain('Source health comes with sources setup');
-    expect(html({ sources: [] })).toContain('Source health comes with sources setup');
+  it('missing source health shows neutral text', () => {
+    expect(html()).toContain('No source health to show');
+    expect(html({ sources: [] })).toContain('No source health to show');
   });
   it('source error text is shown', () => {
     expect(html({ sourcesError: 'config broken' })).toContain('config broken');
