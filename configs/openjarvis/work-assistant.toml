@@ -30,9 +30,11 @@ profile = "personal"
 pii_scanner = false
 
 # Read-only git for the work assistant. git_commit is deliberately NOT listed.
+# The work_task_* tools change the Work page's tasks: free while a person chats,
+# otherwise they wait for approval.
 # Use `jarvis ask --agent <agent>` to run with tools (the default simple agent has none).
 [agent]
-tools = "git_status,git_diff,git_log,retrieval"
+tools = "git_status,git_diff,git_log,retrieval,work_task_list,work_task_add,work_task_update"
 
 [tools.mcp]
 enabled = true
