@@ -72,6 +72,7 @@ describe('dueFollowups', () => {
         t('done', 'completed', '2026-12-01'),
         t('soon', 'pending', 'soon'),
         t('none', 'pending'),
+        t('bad', 'pending', '2026-13-99'),
         t('y2', 'pending', '2026-12-01T09:00'),
       ],
       '2026-12-02',

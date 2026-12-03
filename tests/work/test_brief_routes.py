@@ -158,7 +158,7 @@ def _at(day, hhmm):
     return datetime.fromisoformat(f"2026-12-{day:02d}T{hhmm}")
 
 
-def test_clock_runs_once_per_day_across_restart(fakes):
+def test_clock_runs_once_per_day_across_restart(fakes, monkeypatch):
     brief.update_state(daily_at="08:00")
     assert brief.clock_tick(_at(3, "07:59")) is False
     assert brief.clock_tick(_at(3, "08:05")) is True
@@ -167,6 +167,7 @@ def test_clock_runs_once_per_day_across_restart(fakes):
     stored = json.loads(brief.brief_path().read_text())
     assert stored["last_scheduled_day"] == "2026-12-03"
     # A restart reloads from disk; nothing in memory decides "already ran".
+    monkeypatch.setattr(brief, "_attempted_day", None)
     assert brief.clock_tick(_at(3, "09:00")) is False
     assert brief.clock_tick(_at(4, "08:01")) is True
     assert brief.load_state()["last_scheduled_day"] == "2026-12-04"

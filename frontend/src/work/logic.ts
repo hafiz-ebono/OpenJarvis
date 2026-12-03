@@ -49,7 +49,7 @@ export function dueFollowups(tasks: WorkTask[], today: string) {
   return tasks
     .flatMap((task) => {
       const due = typeof task.progress?.due === 'string' ? task.progress.due.slice(0, 10) : '';
-      const ok = /^\d{4}-\d{2}-\d{2}$/.test(due) && due <= today && task.status !== 'completed';
+      const ok = /^\d{4}-\d{2}-\d{2}$/.test(due) && !Number.isNaN(Date.parse(due)) && due <= today && task.status !== 'completed';
       return ok ? [{ task, due, overdue: due < today }] : [];
     })
     .sort((a, b) => (a.due < b.due ? -1 : a.due > b.due ? 1 : 0));

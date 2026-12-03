@@ -796,11 +796,15 @@ that are off are left out, and with every source off there is no model call.
 One brief runs at a time. Set a daily time (HH:MM) in the panel; it saves when
 you leave the box or press Save. The daily time works only while the server is
 running: a time missed while it was down runs once at the next start that day,
-and a time-zone change applies after a restart. The brief is kept in
-`work-brief.json` in the config folder (owner-only). If that file is unreadable
-the brief panel shows an error and nothing else on the page is affected.
+and a time-zone change applies after a restart. Setting a time that has already
+passed today runs one brief within about 30 seconds. The brief is kept in
+`work-brief.json` in the config folder (owner-only). If that file is a link, the
+panel shows an error. If it is damaged or unreadable it reads as empty: no last
+brief and no daily time, so the scheduled brief stops until you set the time
+again. If it cannot be written, Run brief fails. Nothing else on the page is
+affected.
 
-**Follow-ups.** Tasks with a due date appear as follow-ups in the panel. **Ask**
+**Follow-ups.** Tasks that are not done and are due today or earlier appear as follow-ups in the panel. **Ask**
 (on a follow-up or any task card) fills the chat box with a prompt about it;
 you press Send. Nothing is sent for you.
 
@@ -811,10 +815,12 @@ the chat; in scheduled or other unattended runs it queues for a click. A note sa
 restarts; after that, ask again. Memory stays on this machine: the dense memory
 backend's embedder must be local in work mode (remote embedders are refused). Configs
 made before this stage get the notes tools after `uv run jarvis work setup`.
-Saved notes add a line "Saved a note" (never the text) to the activity feed.
+A note saved in chat adds a line "Saved a note" (never the text) to the
+activity feed; an approved queued save shows the approval line instead.
 
-**Voice.** Voice goes only to your OpenJarvis server and runs there locally
-(the first use downloads the local models). `audio_transcribe` with OpenAI is
+**Voice.** Voice goes only to your OpenJarvis server, which uses the same local
+server chat uses, never a speech provider (the first use downloads the local
+models). `audio_transcribe` with OpenAI is
 refused in work mode. The digest's voice step needs a click in work mode.
 
 ### Limitations
@@ -823,8 +829,9 @@ refused in work mode. The digest's voice step needs a click in work mode.
 - A sync already running when a source is switched off finishes, and its
   content is purged at the next start.
 - The brief collects from the sources, so each run costs the same as a status
-  run (D-R1: an enabled source is read in full on every run, with no cached
-  snapshot to skip unchanged data). The brief keeps no follow-up snapshot: due
+  run (an enabled source is read in full on every run, with no cached snapshot
+  to skip unchanged data). The daily schedule fires only while the server runs
+  and is not on upstream's Scheduler/Agents pages. The brief keeps no follow-up snapshot: due
   follow-ups are read from the task list each time the page loads.
 - Notes saved from the terminal `jarvis work` are not in the activity feed
   (only the web app chat is observed).

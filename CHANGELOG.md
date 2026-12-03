@@ -33,7 +33,7 @@ work mode the update check is off. See the Quick start in
 **Daily help** — the Work page has a brief panel: Run brief summarizes the
 sources that are on (Claude or a local model, no tools, one run at a time; no
 model call when every source is off) and an optional daily time runs it while
-the server is up. Tasks with a due date show as follow-ups, and Ask fills the
+the server is up. Tasks not done and due today or earlier show as follow-ups, and Ask fills the
 chat box for you to send. Chat notes ("remember ...") use the local memory
 tools; saving is free only with a person present. Voice stays local (tested).
 New routes: `POST /v1/work/brief`, `PUT /v1/work/brief/schedule`. See
