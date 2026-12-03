@@ -18,6 +18,7 @@ from openjarvis.core.config import load_config
 from openjarvis.core.events import EventBus
 from openjarvis.core.types import Message, Role
 from openjarvis.memory import publish_completed_exchange
+from openjarvis.work.policy import WorkModeError
 
 logger = logging.getLogger(__name__)
 
@@ -331,6 +332,8 @@ def chat(
                     # Agents like NativeReActAgent do not accept engine_options
                     # in __init__; session opts live on BaseAgent._engine_options.
                     setattr(agent, "_engine_options", dict(engine_kwargs))
+        except WorkModeError:
+            raise  # never chat with the bare engine in place of a refused agent
         except Exception as exc:
             console.print(
                 f"[yellow]Agent '{_safe_rich_label(agent_key)}' failed: "

@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Any, Dict, List
 
 from openjarvis.core.paths import get_config_dir
+from openjarvis.work.policy import imessage_reply_allowed
 
 logger = logging.getLogger(__name__)
 
@@ -43,8 +44,9 @@ def poll_new_messages(
     try:
         rows = conn.execute(
             "SELECT m.ROWID as rowid, m.text, m.date, "
-            "c.chat_identifier "
+            "c.chat_identifier, h.id AS sender "
             "FROM message m "
+            "LEFT JOIN handle h ON h.ROWID = m.handle_id "
             "JOIN chat_message_join cmj "
             "ON cmj.message_id = m.ROWID "
             "JOIN chat c ON c.ROWID = cmj.chat_id "
@@ -144,7 +146,9 @@ def run_daemon(
             text = msg["text"]
             logger.info("Received: %s", text[:100])
 
-            if handler is not None:
+            if handler is not None and imessage_reply_allowed(
+                chat_identifier, msg.get("sender") or ""
+            ):
                 try:
                     response = handler(text)
                     if response:

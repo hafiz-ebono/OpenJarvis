@@ -35,9 +35,14 @@ class AnalyticsClient:
     lifetime, call :meth:`shutdown` on exit to flush pending events.
     """
 
-    def __init__(self, config: AnalyticsConfig, anon_id: str | None = None) -> None:
+    def __init__(
+        self,
+        config: AnalyticsConfig,
+        anon_id: str | None = None,
+        app_config: Any = None,
+    ) -> None:
         self.config = config
-        self._enabled = is_analytics_enabled(config)
+        self._enabled = is_analytics_enabled(config, app_config)
         self.anon_id = (
             anon_id or get_or_create_anon_id(config.anon_id_path)
             if self._enabled

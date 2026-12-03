@@ -21,14 +21,19 @@ class MCPToolAdapter(BaseTool):
         The ``MCPClient`` connected to the external MCP server.
     tool_spec:
         The ``ToolSpec`` describing this tool (from ``MCPClient.list_tools()``).
+    server:
+        Name of the configured MCP server this tool came from ("" if unknown).
     """
 
     tool_id = "mcp_adapter"
     is_local = False
 
-    def __init__(self, client: MCPClient, tool_spec: ToolSpec) -> None:
+    def __init__(
+        self, client: MCPClient, tool_spec: ToolSpec, server: str = ""
+    ) -> None:
         self._client = client
         self._spec = tool_spec
+        self.server = server
 
     @property
     def spec(self) -> ToolSpec:
@@ -62,15 +67,18 @@ class MCPToolProvider:
     ----------
     client:
         The ``MCPClient`` connected to the MCP server.
+    server:
+        Name of the configured server, passed on to every adapter.
     """
 
-    def __init__(self, client: MCPClient) -> None:
+    def __init__(self, client: MCPClient, server: str = "") -> None:
         self._client = client
+        self._server = server
 
     def discover(self) -> List[BaseTool]:
         """Discover available tools and return them as BaseTool adapters."""
         specs = self._client.list_tools()
-        return [MCPToolAdapter(self._client, s) for s in specs]
+        return [MCPToolAdapter(self._client, s, self._server) for s in specs]
 
 
 __all__ = ["MCPToolAdapter", "MCPToolProvider"]

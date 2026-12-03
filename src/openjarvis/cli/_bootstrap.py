@@ -23,6 +23,7 @@ from openjarvis.core.config import (
     recommend_engine,
     recommend_model,
 )
+from openjarvis.work.policy import refuse_to_drop_work_mode
 
 # Marker used to redact secret values in __repr__.
 _REDACTED_PLACEHOLDER = "***redacted***"
@@ -113,6 +114,7 @@ def write_initial_config(
     Called by both ``install.sh`` (via ``jarvis _bootstrap --write-config``)
     and ``jarvis init`` so the TOML format has one definition.
     """
+    refuse_to_drop_work_mode(_cfg.DEFAULT_CONFIG_PATH)
     _cfg.DEFAULT_CONFIG_DIR.mkdir(parents=True, exist_ok=True)
 
     gpu_comment = ""

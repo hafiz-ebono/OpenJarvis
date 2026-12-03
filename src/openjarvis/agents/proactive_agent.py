@@ -56,6 +56,7 @@ from openjarvis.tools.approval_store import (
     ApprovalStore,
 )
 from openjarvis.tools.proactive_tools import get_store
+from openjarvis.work.policy import auto_approve_allowed
 
 logger = logging.getLogger(__name__)
 
@@ -486,8 +487,9 @@ class ProactiveAgent(ToolUsingAgent):
                 tier=tier,
             )
 
-            if tier == TIER_TRIVIAL or (
-                rule and rule.decision == DECISION_ALWAYS_APPROVE
+            if auto_approve_allowed() and (
+                tier == TIER_TRIVIAL
+                or (rule and rule.decision == DECISION_ALWAYS_APPROVE)
             ):
                 store.update_status(action.id, STATUS_APPROVED)
                 auto_approve_ids.append(action.id)

@@ -204,6 +204,7 @@ class ToolExecutor:
         rate_limiter: Optional[Any] = None,
     ) -> None:
         self._tools: Dict[str, BaseTool] = {t.spec.name: t for t in tools}
+        work_gate.check_tools(tools)
         self._bus = bus
         self._interactive = interactive
         self._confirm_callback = confirm_callback
@@ -397,8 +398,14 @@ class ToolExecutor:
         if isinstance(params, dict):
             params.pop("_taint", None)
 
+        approval = work_gate.check(tool, tool_call.name, params, self._default_timeout)
+        if approval is not None and approval.result is not None:
+            return approval.result
+        if approval is not None:
+            params = approval.args
+
         # Confirmation check for sensitive tools
-        if tool.spec.requires_confirmation:
+        if approval is None and tool.spec.requires_confirmation:
             if not self._interactive or self._confirm_callback is None:
                 return ToolResult(
                     tool_name=tool_call.name,
@@ -435,6 +442,7 @@ class ToolExecutor:
         timeout = tool.spec.timeout_seconds or self._default_timeout
         # perf_counter: time.time() is ~16 ms on Windows; fast tools read as 0 s.
         t0 = time.perf_counter()
+        timed_out = False
         future = _TOOL_RUNNER.submit(tool.execute, **params)
         try:
             if future is None:
@@ -449,6 +457,7 @@ class ToolExecutor:
             else:
                 result = future.result(timeout=timeout)
         except concurrent.futures.TimeoutError:
+            timed_out = True
             # This succeeds for queued work. Python cannot stop an already-running
             # function, but the bounded daemon runner prevents it from spawning an
             # unbounded number of workers or delaying interpreter shutdown.
@@ -469,6 +478,8 @@ class ToolExecutor:
                 content=f"Tool execution error: {exc}",
                 success=False,
             )
+        if approval is not None:
+            work_gate.finish(approval, result, timed_out, future is None)
         latency = time.perf_counter() - t0
         result.latency_seconds = latency
         result.metadata["arguments"] = params
@@ -663,3 +674,5 @@ def build_tool_descriptions(
 
 
 __all__ = ["BaseTool", "ToolExecutor", "ToolSpec", "build_tool_descriptions"]
+
+from openjarvis.work import gate as work_gate  # noqa: E402  (imports BaseTool)

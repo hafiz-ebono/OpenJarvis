@@ -56,6 +56,7 @@ from openjarvis.agents.hybrid._prices import (
     cost as estimate_cost,
 )
 from openjarvis.engine._stubs import InferenceEngine
+from openjarvis.work.policy import refuse_in_work_mode
 
 # Install OpenAI SDK retry + per-org concurrency cap at import time so
 # every paradigm (advisors, conductor, minions, mini_swe_agent's cloud
@@ -423,6 +424,7 @@ class LocalCloudAgent(BaseAgent):
         rate_limiter: Optional[Any] = None,
         agent_id: Optional[str] = None,
     ) -> None:
+        refuse_in_work_mode("hybrid agents")
         super().__init__(
             engine,
             model,

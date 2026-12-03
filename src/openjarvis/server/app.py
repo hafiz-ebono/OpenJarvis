@@ -541,6 +541,10 @@ def create_app(
         except Exception as exc:
             logger.debug("Webhook routes init skipped: %s", exc)
 
+    from openjarvis.work.start import mount_bootstrap
+
+    mount_bootstrap(app, api_key)
+
     # Serve static frontend assets if the static/ directory exists
     static_dir = pathlib.Path(__file__).parent / "static"
     if static_dir.is_dir():

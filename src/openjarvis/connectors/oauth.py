@@ -215,12 +215,13 @@ def build_google_auth_url(
     """
     if scopes is None:
         scopes = _DEFAULT_SCOPES
+    from openjarvis.work.policy import consent_scopes
 
     params = {
         "client_id": client_id,
         "redirect_uri": redirect_uri,
         "response_type": "code",
-        "scope": " ".join(scopes),
+        "scope": " ".join(consent_scopes("google", scopes)),
         "access_type": "offline",
         "prompt": "consent",
     }
@@ -701,11 +702,13 @@ def run_connector_oauth(
     )
 
     # Build auth URL
+    from openjarvis.work.policy import consent_scopes
+
     params: Dict[str, str] = {
         "client_id": client_id,
         "redirect_uri": redirect_uri,
         "response_type": "code",
-        "scope": " ".join(provider.scopes),
+        "scope": " ".join(consent_scopes(provider.name, provider.scopes)),
         **provider.extra_auth_params,
     }
     auth_url = f"{provider.auth_endpoint}?{urlencode(params)}"
@@ -730,6 +733,7 @@ def run_connector_oauth(
         "expires_in": tokens.get("expires_in", 3600),
         "client_id": client_id,
         "client_secret": client_secret,
+        "scope": tokens.get("scope", ""),
     }
 
     # Save to all credential files for this provider

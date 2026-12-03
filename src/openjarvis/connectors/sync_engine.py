@@ -99,6 +99,9 @@ class SyncEngine:
         exception is re-raised so callers can handle it.
         """
         connector_id: str = connector.connector_id
+        from openjarvis.work.sources import sync_allowed  # lazy: work-mode hook
+
+        sync_allowed(connector_id)  # raises before any checkpoint write
 
         # Load any previous checkpoint so we can resume.
         checkpoint = self.get_checkpoint(connector_id)

@@ -22,6 +22,8 @@ from openjarvis.agents.tool_resolver import (
     ensure_registries_populated as _ensure_registries_populated,
 )
 from openjarvis.server.model_capabilities import is_embed_only_model
+from openjarvis.work import tasks as work_tasks
+from openjarvis.work.policy import WorkModeError
 
 try:
     from fastapi import APIRouter, HTTPException, Request
@@ -325,6 +327,8 @@ def _make_lightweight_system(
         except Exception:
             pass  # telemetry is optional
         return _LightweightSystem(plain_engine, model, cfg, runtime)
+    except WorkModeError:
+        raise  # never fall back to another engine
     except Exception:
         pass
     return _LightweightSystem(engine, model, config, runtime)
@@ -757,7 +761,7 @@ def _get_mcp_tools_locked(
                 break
             client.initialize()
 
-            provider = MCPToolProvider(client)
+            provider = MCPToolProvider(client, server=name)
             discovered = provider.discover()
 
             # Per-server tool filtering
@@ -1545,6 +1549,8 @@ async def _stream_managed_agent(
                                 "Tool '%s' was not included in the resolved toolkit",
                                 tool_name,
                             )
+                    except WorkModeError:
+                        raise  # a work-mode refusal is never a tool error result
                     except Exception as tool_exc:
                         logger.error(
                             "Tool execution error for %s: %s",
@@ -1815,7 +1821,12 @@ def create_agent_manager_router(
     async def create_task(agent_id: str, req: CreateTaskRequest):
         if not manager.get_agent(agent_id):
             raise HTTPException(status_code=404, detail="Agent not found")
-        return manager.create_task(agent_id, description=req.description)
+        return work_tasks.task_event(
+            manager,
+            agent_id,
+            manager.create_task(agent_id, description=req.description),
+            "added",
+        )
 
     @agents_router.get("/{agent_id}/tasks/{task_id}")
     async def get_task(agent_id: str, task_id: str):
@@ -1835,11 +1846,15 @@ def create_agent_manager_router(
             kwargs["progress"] = req.progress
         if req.findings is not None:
             kwargs["findings"] = req.findings
-        return manager.update_task(task_id, **kwargs)
+        return work_tasks.task_event(
+            manager, agent_id, manager.update_task(task_id, **kwargs), "changed"
+        )
 
     @agents_router.delete("/{agent_id}/tasks/{task_id}")
     async def delete_task(agent_id: str, task_id: str):
-        manager.delete_task(task_id)
+        manager.delete_task(
+            work_tasks.task_event(manager, agent_id, task_id, "deleted")
+        )
         return {"status": "deleted"}
 
     # ── Channel bindings ─────────────────────────────────────

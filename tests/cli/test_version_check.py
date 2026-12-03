@@ -25,6 +25,9 @@ def _clean_env(monkeypatch, tmp_path):
         monkeypatch.delenv(v, raising=False)
     # Point config + cache at empty tmp paths so tests don't see the
     # developer's real ~/.openjarvis state.
+    # The file must exist (empty): a named file that is missing makes the
+    # work-mode check fail closed and skip the poll.
+    (tmp_path / "no-config.toml").write_text("")
     monkeypatch.setenv("OPENJARVIS_CONFIG", str(tmp_path / "no-config.toml"))
     monkeypatch.setattr(_version_check, "_CACHE_PATH", tmp_path / "version-check.json")
 
@@ -262,3 +265,16 @@ class TestCheckForUpdates:
         # Best-effort: a broken check must not break the user's command.
         check_for_updates("ask")
         mock_do.assert_called_once()
+
+
+@pytest.mark.parametrize("state", ["on", "unreadable"])
+def test_no_pypi_poll_in_work_mode(state, monkeypatch, tmp_path):
+    """Work mode, or an unreadable work setting, skips the PyPI poll."""
+    cfg = tmp_path / "config.toml"
+    if state == "on":
+        cfg.write_text("[work]\nenabled = true\n")
+    monkeypatch.setenv("OPENJARVIS_HOME", str(tmp_path))
+    monkeypatch.setenv("OPENJARVIS_CONFIG", str(cfg))  # "unreadable": missing file
+    with patch.object(_version_check, "_do_check") as do_check:
+        check_for_updates("serve")
+    do_check.assert_not_called()

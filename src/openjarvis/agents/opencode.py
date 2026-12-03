@@ -28,6 +28,7 @@ from openjarvis.core.events import EventBus
 from openjarvis.core.registry import AgentRegistry
 from openjarvis.core.types import ToolResult
 from openjarvis.engine._stubs import InferenceEngine
+from openjarvis.work.policy import refuse_in_work_mode
 
 logger = logging.getLogger(__name__)
 
@@ -189,6 +190,7 @@ class OpenCodeAgent(BaseAgent):
         rate_limiter: Optional[Any] = None,
         agent_id: Optional[str] = None,
     ) -> None:
+        refuse_in_work_mode("opencode")
         super().__init__(
             engine,
             model,

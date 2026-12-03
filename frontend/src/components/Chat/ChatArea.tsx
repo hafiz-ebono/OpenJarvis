@@ -8,6 +8,7 @@ import { shouldAutoplayFinishedReply, useTtsStore } from '../../lib/tts';
 import { stripThinkTags } from '../../lib/message-text';
 import { Sparkles, PanelRightOpen, PanelRightClose, Database, MessageSquare, X } from 'lucide-react';
 import { listConnectors } from '../../lib/connectors-api';
+import { ChatApprovalCards } from '../../work/ChatApprovalCards';
 
 function getGreeting(): string {
   const hour = new Date().getHours();
@@ -252,6 +253,7 @@ export function ChatArea() {
                 </div>
               );
             })()}
+            <ChatApprovalCards />
           </div>
         )}
       </div>

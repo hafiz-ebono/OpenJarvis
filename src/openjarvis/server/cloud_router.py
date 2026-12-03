@@ -16,6 +16,12 @@ import httpx
 
 from openjarvis.core.paths import get_config_dir
 from openjarvis.core.types import Message
+from openjarvis.work.policy import (
+    local_httpx_options,
+    local_ollama_models,
+    require_local_ollama_host,
+    require_local_ollama_model,
+)
 
 # ---------------------------------------------------------------------------
 # Key / provider detection
@@ -312,7 +318,9 @@ async def _stream_google(
 
 
 def _ollama_host() -> str:
-    return os.environ.get("OLLAMA_HOST", "http://localhost:11434").rstrip("/")
+    host = os.environ.get("OLLAMA_HOST", "http://localhost:11434").rstrip("/")
+    require_local_ollama_host(host)
+    return host
 
 
 async def stream_local(
@@ -322,6 +330,7 @@ async def stream_local(
     max_tokens: int = 1024,
 ) -> AsyncIterator[str]:
     """Stream tokens directly from Ollama, bypassing the engine system."""
+    require_local_ollama_model(model)
     payload = {
         "model": model,
         "messages": _to_openai_msgs(messages),
@@ -335,7 +344,7 @@ async def stream_local(
         },
     }
     host = _ollama_host()
-    async with httpx.AsyncClient(timeout=300) as client:
+    async with httpx.AsyncClient(timeout=300, **local_httpx_options()) as client:
         async with client.stream("POST", f"{host}/api/chat", json=payload) as resp:
             resp.raise_for_status()
             async for line in resp.aiter_lines():
@@ -354,13 +363,14 @@ async def stream_local(
 
 async def list_local_models() -> list[str]:
     """Return Ollama model names directly from the Ollama API."""
-    host = _ollama_host()
     try:
-        async with httpx.AsyncClient(timeout=10) as client:
+        host = _ollama_host()  # a refused host means no local models
+        async with httpx.AsyncClient(timeout=10, **local_httpx_options()) as client:
             resp = await client.get(f"{host}/api/tags")
             resp.raise_for_status()
             data = resp.json()
-            return [m["name"] for m in data.get("models", [])]
+            names = [m["name"] for m in data.get("models", [])]
+            return local_ollama_models(names)
     except Exception:
         return []
 

@@ -7,7 +7,7 @@ to make them trivially mockable in tests.
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any, Dict, Iterator, List, Optional
 
 import httpx
@@ -83,6 +83,17 @@ def _gdrive_api_list_files(
     )
     resp.raise_for_status()
     return resp.json()
+
+
+def _modified(meta: Dict[str, Any]) -> Optional[datetime]:
+    """Parse ``modifiedTime`` to an aware UTC datetime, or None."""
+    try:
+        ts = datetime.fromisoformat(str(meta["modifiedTime"]).replace("Z", "+00:00"))
+    except (KeyError, ValueError):
+        return None
+    return (ts if ts.tzinfo else ts.replace(tzinfo=timezone.utc)).astimezone(
+        timezone.utc
+    )
 
 
 def _gdrive_api_export(token: str, file_id: str, mime_type: str) -> str:
@@ -210,7 +221,7 @@ class GDriveConnector(BaseConnector):
     def sync(
         self,
         *,
-        since: Optional[datetime] = None,  # noqa: ARG002 — reserved for future use
+        since: Optional[datetime] = None,
         cursor: Optional[str] = None,
     ) -> Iterator[Document]:
         """Yield :class:`Document` objects for Google Drive files.
@@ -222,7 +233,8 @@ class GDriveConnector(BaseConnector):
         Parameters
         ----------
         since:
-            Not yet used (Drive API filtering is done server-side).
+            Stop at the first file modified before this (the listing is
+            newest first); a naive value is treated as UTC.
         cursor:
             ``nextPageToken`` from a previous sync to resume pagination.
         """
@@ -232,6 +244,8 @@ class GDriveConnector(BaseConnector):
         if not tokens.get("access_token") and not tokens.get("token"):
             return
 
+        if since is not None and since.tzinfo is None:
+            since = since.replace(tzinfo=timezone.utc)
         page_token: Optional[str] = cursor
         synced = 0
 
@@ -245,6 +259,15 @@ class GDriveConnector(BaseConnector):
                 file_id: str = file_meta.get("id", "")
                 if not file_id:
                     continue
+
+                modified = _modified(file_meta)
+                if modified is None:
+                    continue  # no usable time: skip it, keep going
+                if since is not None and modified < since:
+                    self._last_cursor = None
+                    self._items_synced = synced
+                    self._last_sync = datetime.now()
+                    return  # newest first: everything after is older
 
                 name: str = file_meta.get("name", "")
                 mime_type: str = file_meta.get("mimeType", "")
@@ -277,6 +300,7 @@ class GDriveConnector(BaseConnector):
                     title=name,
                     author=author,
                     url=web_view_link,
+                    timestamp=modified,
                     metadata={
                         "file_id": file_id,
                         "mime_type": mime_type,

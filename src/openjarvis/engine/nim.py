@@ -20,6 +20,7 @@ from openjarvis.engine._base import (
     messages_to_dicts,
 )
 from openjarvis.engine._stubs import StreamChunk
+from openjarvis.work.policy import local_httpx_options
 
 logger = logging.getLogger(__name__)
 
@@ -65,6 +66,7 @@ class NIMEngine(InferenceEngine):
             base_url=self._host,
             timeout=timeout,
             headers=headers,
+            **local_httpx_options(),
         )
 
     def _get_headers(self) -> Dict[str, str]:
@@ -170,6 +172,7 @@ class NIMEngine(InferenceEngine):
                 base_url=self._host,
                 timeout=self._timeout,
                 headers=self._get_headers(),
+                **local_httpx_options(),
             ) as client:
                 async with client.stream("POST", url, json=payload) as resp:
                     resp.raise_for_status()
@@ -228,6 +231,7 @@ class NIMEngine(InferenceEngine):
                 base_url=self._host,
                 timeout=self._timeout,
                 headers=self._get_headers(),
+                **local_httpx_options(),
             ) as client:
                 async with client.stream("POST", url, json=payload) as resp:
                     resp.raise_for_status()

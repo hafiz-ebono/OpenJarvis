@@ -110,8 +110,12 @@ def check_for_updates(command_name: str) -> None:
     if _check_disabled():
         return
     try:
+        from openjarvis.work.policy import work_mode
+
+        if work_mode():  # no outbound request in work mode
+            return
         _do_check()
-    except Exception:
+    except Exception:  # also fail closed if the work setting cannot be read
         pass
 
 

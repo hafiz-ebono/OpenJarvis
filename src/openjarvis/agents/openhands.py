@@ -13,6 +13,7 @@ from openjarvis.agents._stubs import AgentContext, AgentResult, BaseAgent
 from openjarvis.core.events import EventBus
 from openjarvis.core.registry import AgentRegistry
 from openjarvis.engine._stubs import InferenceEngine
+from openjarvis.work.policy import refuse_in_work_mode
 
 
 @AgentRegistry.register("openhands")
@@ -43,6 +44,7 @@ class OpenHandsAgent(BaseAgent):
         rate_limiter: Optional[Any] = None,
         agent_id: Optional[str] = None,
     ) -> None:
+        refuse_in_work_mode("openhands")
         super().__init__(
             engine,
             model,

@@ -23,6 +23,12 @@ from openjarvis.engine._http_async import (
     AsyncHTTPEngineMixin,
 )
 from openjarvis.engine._stubs import StreamChunk
+from openjarvis.work.policy import (
+    local_httpx_options,
+    local_ollama_models,
+    require_local_ollama_host,
+    require_local_ollama_model,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -126,6 +132,7 @@ class OllamaEngine(AsyncHTTPEngineMixin, InferenceEngine):
             env_host = os.environ.get("OLLAMA_HOST")
             host = env_host or self._DEFAULT_HOST
         self._host = host.rstrip("/")
+        require_local_ollama_host(self._host)
         # Used by the shared async streaming plumbing (AsyncHTTPEngineMixin) so a
         # wedged token read is bounded by ``timeout`` instead of hanging the
         # single event loop for the httpx default.
@@ -134,7 +141,9 @@ class OllamaEngine(AsyncHTTPEngineMixin, InferenceEngine):
         # the async stream path with no real Ollama server. ``None`` in production so
         # httpx uses its default networking.
         self._async_transport: httpx.AsyncBaseTransport | None = None
-        self._client = httpx.Client(base_url=self._host, timeout=timeout)
+        self._client = httpx.Client(
+            base_url=self._host, timeout=timeout, **local_httpx_options()
+        )
         # Last stream usage — captured from Ollama's final chunk
         self._last_stream_usage: Dict[str, int] = {}
 
@@ -147,6 +156,7 @@ class OllamaEngine(AsyncHTTPEngineMixin, InferenceEngine):
         max_tokens: int = 1024,
         **kwargs: Any,
     ) -> Dict[str, Any]:
+        require_local_ollama_model(model)
         msg_dicts = messages_to_dicts(messages)
         # Ollama expects tool_call arguments as dicts, not JSON strings
         for md in msg_dicts:
@@ -280,6 +290,7 @@ class OllamaEngine(AsyncHTTPEngineMixin, InferenceEngine):
         max_tokens: int = 1024,
         **kwargs: Any,
     ) -> AsyncIterator[str]:
+        require_local_ollama_model(model)
         payload: Dict[str, Any] = {
             "model": model,
             "messages": messages_to_dicts(messages),
@@ -368,6 +379,7 @@ class OllamaEngine(AsyncHTTPEngineMixin, InferenceEngine):
         response. Falls back to a tools-less retry on 400 (mirrors
         ``generate()``'s behaviour for models that don't support tools).
         """
+        require_local_ollama_model(model)
         msg_dicts = messages_to_dicts(messages)
         for md in msg_dicts:
             for tc in md.get("tool_calls", []):
@@ -536,7 +548,7 @@ class OllamaEngine(AsyncHTTPEngineMixin, InferenceEngine):
             )
             return []
         data = resp.json()
-        return [m["name"] for m in data.get("models", [])]
+        return local_ollama_models([m["name"] for m in data.get("models", [])])
 
     def health(self) -> bool:
         try:

@@ -23,6 +23,7 @@ from openjarvis.intelligence import (
     merge_discovered_models,
     register_builtin_models,
 )
+from openjarvis.work.policy import WorkModeError, prepare_server, work_mode
 
 logger = logging.getLogger(__name__)
 
@@ -170,6 +171,8 @@ def _resolve_server_model(
     """
     if requested_model:
         return requested_model
+    if work_mode(config):  # never replace the configured model
+        return config.server.model or config.intelligence.default_model
 
     candidates = [
         getattr(config.server, "model", ""),
@@ -235,6 +238,7 @@ def serve(
     inject_credentials()
 
     config = load_config()
+    prepare_server(config)
 
     # Resolve host/port from CLI args or config
     bind_host = host or config.server.host
@@ -492,6 +496,8 @@ def serve(
                 # connections don't close mid-request (#461).
                 if mcp_clients:
                     agent._mcp_clients = mcp_clients
+        except WorkModeError:
+            raise  # never serve the bare engine in place of a refused agent
         except Exception as exc:
             import traceback
 

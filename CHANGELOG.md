@@ -10,6 +10,66 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+**Work sources** — each work source (mail, Trello, Google Drive, Claude chat
+history) is `off`, `read` or `propose`, and in work mode only the chosen
+sources are synced or digested (other connectors are refused). Switching a
+source off removes its indexed content; past chats, traces and digests that
+quoted it are not purged. Google sign-in asks read-only scopes in work mode and
+doctor warns about a broad or unrecorded token (reconnect to fix); the Gmail
+channel is refused. `jarvis work sources` shows source health. Fixed (all
+modes): Google Drive sync uses modified time and stops at the last sync;
+claude-mem observer sessions are skipped. See `docs/work-assistant.md` and
+`docs/work-hooks.md`.
+
+**Simple work setup** — `scripts/work_assistant/install.sh` prepares a clone
+(Python, Rust, web app, Node and npm checks). `jarvis work setup` asks a few
+questions and writes the env file and config owner-only, with backups.
+`jarvis work doctor` reports what is unsafe or missing without printing
+secrets; it reports only (loading the config makes its folder owner-only). `jarvis work start` runs the web app and signs
+the browser in with a one-time link, so the access key is never in a URL. In
+work mode the update check is off. See the Quick start in
+`docs/work-assistant.md`.
+
+**Daily help** — the Work page has a brief panel: Run brief summarizes the
+sources that are on (Claude or a local model, no tools, one run at a time; no
+model call when every source is off) and an optional daily time runs it while
+the server is up. Tasks not done and due today or earlier show as follow-ups, and Ask fills the
+chat box for you to send. Chat notes ("remember ...") use the local memory
+tools; saving is free only with a person present. Voice stays local (tested).
+New routes: `POST /v1/work/brief`, `PUT /v1/work/brief/schedule`. See
+`docs/work-assistant.md` section 13 ("Daily help") and `docs/work-hooks.md`.
+
+**Work page** — with work mode on, the web app has a Work page: waiting
+approvals with their exact content, project progress, a task board (to do,
+in progress, waiting, done), recent activity and source health. Chat shows the
+approvals the assistant is waiting on as cards, and the bell counts them. The
+assistant can list, add and change the same tasks with `work_task_list`,
+`work_task_add` and `work_task_update`, which are free only while you are
+chatting and need a click in unattended runs. Activity is kept in
+`work_activity.db`. New route: `GET /v1/work/state`. See `docs/work-assistant.md`
+section 13 ("Work page"); hooks are listed in `docs/work-hooks.md`.
+
+**Work mode** — with `[work] enabled = true`, model requests are limited to
+Claude or a model on this machine: nothing is substituted for an unavailable
+engine, non-Claude cloud models and remote "local" engines are refused,
+`jarvis serve` requires an API key, speech stays local and analytics are off.
+A missing config file named explicitly is an error, and `init`, `quickstart` and
+the installer refuse to overwrite a config that has work mode on.
+Reads on a short list are free; every other tool call, including web search,
+waits for one click in the browser approval bell and then runs once from the
+stored arguments (see `docs/work-assistant.md` section 13, with its
+"Limitations").
+Upstream hooks are listed in `docs/work-hooks.md`.
+
+**Work assistant** — `jarvis work` chat and `jarvis work status` daily summary
+over mail, Trello (read-only MCP), Drive, git and Claude sessions, with
+writes approved in the browser (`jarvis serve`), Claude session and claude.ai export
+connectors, and a leak-guard test. See `docs/work-assistant.md`.
+The leak guard compares against the newest of `upstream/main` and `origin/main`.
+
+**`claude-sonnet-5-5`** is in the cloud engine's model list, and
+`save_mail_draft` is in the capability inventory.
+
 **Apple Foundation Models (AFM 3)** — a new in-process `afm` engine drives
 Apple's `apple-fm-sdk` directly, with no HTTP hop and no second process whose
 CPU draw would land inside the same energy measurement window. Install with

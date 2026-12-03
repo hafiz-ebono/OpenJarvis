@@ -50,11 +50,15 @@ class VLLMStudentRunner:
     ) -> None:
         import httpx
 
+        from openjarvis.work.policy import local_httpx_options
+
         self._host = host.rstrip("/")
         self._model = model
         self._temperature = temperature
         self._max_tokens = max_tokens
-        self._client = httpx.Client(base_url=self._host, timeout=300.0)
+        self._client = httpx.Client(
+            base_url=self._host, timeout=300.0, **local_httpx_options()
+        )
 
     def __call__(
         self, query: str, session_id: str = "", **kwargs: Any

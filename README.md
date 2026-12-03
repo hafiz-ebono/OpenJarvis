@@ -127,6 +127,26 @@ See the [User Guide](https://open-jarvis.github.io/OpenJarvis/user-guide/morning
 
 Full documentation — including Docker deployment, cloud engines, development setup, and tutorials — at **[open-jarvis.github.io/OpenJarvis](https://open-jarvis.github.io/OpenJarvis/)**.
 
+## Work Assistant
+
+This fork includes a work assistant: Claude plus read-only access to Google
+Workspace, Zoho mail, Trello, git repos and Claude chat history, with a daily
+status and write actions (Trello comments and cards, mail drafts) that run only
+after you type an explicit approval. To get going: `scripts/work_assistant/install.sh`,
+then `uv run jarvis work setup`, `uv run jarvis work doctor` and
+`uv run jarvis work start` (Quick start in
+[docs/work-assistant.md](docs/work-assistant.md)). Chat with `uv run jarvis work`; setup, the approval
+flow, scheduling, known gaps and security notes are in
+[docs/work-assistant.md](docs/work-assistant.md). Work mode
+(`[work] enabled = true`) limits model requests to Claude or this machine. It
+also adds a Work page (waiting approvals, tasks, activity) and approval cards in
+chat. Work mode covers model requests only, with exceptions listed under "Limitations" in
+section 13 of that guide, and actions such as web search are not gated. Each
+source (mail, Trello, Drive, Claude chat history) can be switched `off`, `read`
+or `propose` with `uv run jarvis work sources`. The Work page also has a
+brief (run it, or set a daily time), due follow-ups with an Ask button, and chat
+notes stored locally ("Daily help" in section 13 of the guide).
+
 ## Community
 
 - **GitHub:** [github.com/open-jarvis/OpenJarvis](https://github.com/open-jarvis/OpenJarvis)

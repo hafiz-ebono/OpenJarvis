@@ -11,11 +11,15 @@ from openjarvis._rust_bridge import get_rust_module
 from openjarvis.core.registry import ToolRegistry
 from openjarvis.core.types import ToolResult
 from openjarvis.tools._stubs import BaseTool, ToolSpec
+from openjarvis.work.policy import WorkModeError, git_read_command, rust_git
 
 logger = logging.getLogger(__name__)
 
 # Maximum output size (50 KB)
 _MAX_OUTPUT_BYTES = 50 * 1024
+
+# Maximum commits git_log will return
+_MAX_LOG_COUNT = 50
 
 
 def _truncate(text: str) -> str:
@@ -62,13 +66,15 @@ def _run_git(
             success=False,
         )
 
+    argv, env = git_read_command(args, cwd)
     try:
         result = subprocess.run(
-            args,
+            argv,
             capture_output=True,
             text=True,
             cwd=cwd,
             timeout=30,
+            env=env,
         )
     except FileNotFoundError:
         return ToolResult(
@@ -140,7 +146,7 @@ class GitStatusTool(BaseTool):
     def execute(self, **params: Any) -> ToolResult:
         repo_path = params.get("repo_path", ".")
         try:
-            _rust = get_rust_module()
+            _rust = rust_git(get_rust_module)
             output = _rust.GitStatusTool().execute(repo_path)
             return ToolResult(
                 tool_name="git_status",
@@ -148,6 +154,8 @@ class GitStatusTool(BaseTool):
                 success=True,
                 metadata={"returncode": 0},
             )
+        except WorkModeError:
+            raise
         except ImportError as exc:
             logger.debug("Rust git_status fallback to CLI: %s", exc)
         except Exception as exc:
@@ -214,7 +222,7 @@ class GitDiffTool(BaseTool):
 
         if not staged and not file_path:
             try:
-                _rust = get_rust_module()
+                _rust = rust_git(get_rust_module)
                 output = _rust.GitDiffTool().execute(repo_path)
                 return ToolResult(
                     tool_name="git_diff",
@@ -222,6 +230,8 @@ class GitDiffTool(BaseTool):
                     success=True,
                     metadata={"returncode": 0},
                 )
+            except WorkModeError:
+                raise
             except ImportError as exc:
                 logger.debug("Rust git_diff fallback to CLI: %s", exc)
             except Exception as exc:
@@ -374,11 +384,20 @@ class GitLogTool(BaseTool):
 
     def execute(self, **params: Any) -> ToolResult:
         repo_path = params.get("repo_path", ".")
-        count = params.get("count", 10)
         oneline = params.get("oneline", True)
+        # Read-only guarantee: count is interpolated into argv ("-N"), so it
+        # must be a plain int (no "-output=..." injection) and is capped.
+        try:
+            count = max(1, min(int(params.get("count", 10)), _MAX_LOG_COUNT))
+        except (TypeError, ValueError):
+            return ToolResult(
+                tool_name="git_log",
+                content="count must be an integer.",
+                success=False,
+            )
 
         try:
-            _rust = get_rust_module()
+            _rust = rust_git(get_rust_module)
             output = _rust.GitLogTool().execute(repo_path, count)
             return ToolResult(
                 tool_name="git_log",
@@ -386,6 +405,8 @@ class GitLogTool(BaseTool):
                 success=True,
                 metadata={"returncode": 0},
             )
+        except WorkModeError:
+            raise
         except Exception as exc:
             logger.debug("Rust git_log fallback to CLI: %s", exc)
 

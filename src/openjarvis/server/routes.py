@@ -29,6 +29,14 @@ from openjarvis.server.models import (
     StreamChoice,
     UsageInfo,
 )
+from openjarvis.work import gate as work_gate
+from openjarvis.work.policy import (
+    WorkModeError,
+    listed_claude_model,
+    local_httpx_options,
+    refusal_response,
+    work_mode,
+)
 
 router = APIRouter()
 
@@ -158,6 +166,13 @@ def _ensure_identity_prompt(messages: list[Message], app_config) -> list[Message
 @router.post("/v1/chat/completions")
 async def chat_completions(request_body: ChatCompletionRequest, request: Request):
     """Handle chat completion requests (streaming and non-streaming)."""
+    try:
+        return await _chat_completions(request_body, request)
+    except WorkModeError as exc:  # a refusal is the client's error, not a 500
+        return refusal_response(exc)
+
+
+async def _chat_completions(request_body: ChatCompletionRequest, request: Request):
     engine = request.app.state.engine
     agent = getattr(request.app.state, "agent", None)
     model = request_body.model
@@ -497,6 +512,8 @@ def _uses_direct_cloud_router(engine: Any, model: str) -> bool:
     """Whether *model* should bypass the configured engine for direct cloud."""
     from openjarvis.server.cloud_router import get_provider, is_cloud_model
 
+    if work_mode():  # content reaches providers through the pinned engine only
+        return False
     if not is_cloud_model(model):
         return False
     engine_key = _engine_key_for_model(engine, model)
@@ -680,7 +697,7 @@ def _handle_agent(
     # Locked for the full override-run-restore cycle (#759): only the
     # override/restore lines racing wouldn't be enough, since agent.run()
     # itself reads self._model throughout the call.
-    with _get_agent_model_lock(agent):
+    with work_gate.chat_scope(agent, model, _get_agent_model_lock):
         original_model = agent._model
         if model:
             agent._model = model
@@ -1061,7 +1078,8 @@ async def _handle_stream(
                             _use_local_fallback = True
                 except Exception:
                     pass
-                if _use_local_fallback:
+                # Work mode: the selected engine is never swapped for Ollama.
+                if _use_local_fallback and not work_mode(app_config):
                     actual_telemetry_engine = "ollama"
                     token_iter = stream_local(
                         model, messages, req.temperature, req.max_tokens
@@ -1186,10 +1204,13 @@ async def list_models(request: Request) -> ModelListResponse:
     engine = request.app.state.engine
     all_ids = await asyncio.to_thread(engine.list_models)
     known_models = set(all_ids)
+    # Work mode: the configured Claude model stays selectable when it is served.
+    claude = listed_claude_model(getattr(request.app.state, "config", None))
     model_ids = [
         m
         for m in all_ids
-        if not is_cloud_model(m)
+        if m == claude
+        or not is_cloud_model(m)
         or _engine_key_for_model(engine, m) in ("litellm", "nim")
         or _local_engine_advertises(engine, m, known_models=known_models)
     ]
@@ -1206,6 +1227,8 @@ async def list_models(request: Request) -> ModelListResponse:
     # picker lands on whatever the engine happens to list first (e.g. a 1B
     # model) instead of [intelligence] default_model.
     active_model = getattr(request.app.state, "model", "")
+    if claude in model_ids:
+        active_model = claude
     if active_model and active_model in model_ids:
         model_ids = [active_model] + [m for m in model_ids if m != active_model]
 
@@ -1245,7 +1268,9 @@ async def pull_model(request: Request):
 
     host = getattr(engine, "_host", "http://localhost:11434")
     try:
-        async with _httpx.AsyncClient(base_url=host, timeout=600.0) as client:
+        async with _httpx.AsyncClient(
+            base_url=host, timeout=600.0, **local_httpx_options()
+        ) as client:
             resp = await client.post(
                 "/api/pull",
                 json={"name": model_name, "stream": False},
@@ -1274,7 +1299,9 @@ async def delete_model(model_name: str, request: Request):
 
     host = getattr(engine, "_host", "http://localhost:11434")
     try:
-        async with _httpx.AsyncClient(base_url=host, timeout=30.0) as client:
+        async with _httpx.AsyncClient(
+            base_url=host, timeout=30.0, **local_httpx_options()
+        ) as client:
             resp = await client.request(
                 "DELETE",
                 "/api/delete",

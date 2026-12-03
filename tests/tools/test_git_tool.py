@@ -539,6 +539,33 @@ class TestGitLogTool:
         assert fn["function"]["name"] == "git_log"
 
 
+class TestGitLogReadOnlyAndCapped:
+    def _no_rust(self):
+        return patch(
+            "openjarvis.tools.git_tool.get_rust_module",
+            side_effect=ImportError("no rust"),
+        )
+
+    def test_git_log_is_read_only_and_capped(self, tmp_path):
+        _init_repo(tmp_path)
+        with patch("openjarvis.tools.git_tool._run_git") as run, self._no_rust():
+            run.return_value = MagicMock()
+            GitLogTool().execute(repo_path=str(tmp_path), count=10_000)
+            assert run.call_args.args[0][:3] == ["git", "log", "-50"]
+            GitLogTool().execute(repo_path=str(tmp_path), count=-5)
+            assert run.call_args.args[0][:3] == ["git", "log", "-1"]
+
+    def test_git_log_rejects_option_injection_in_count(self, tmp_path):
+        _init_repo(tmp_path)
+        out = tmp_path / "pwned.txt"
+        with self._no_rust():
+            result = GitLogTool().execute(
+                repo_path=str(tmp_path), count=f"-output={out}"
+            )
+        assert result.success is False
+        assert not out.exists()
+
+
 # ---------------------------------------------------------------------------
 # CLI fallback when the Rust extension is missing
 # ---------------------------------------------------------------------------

@@ -9,6 +9,7 @@ from typing import Any, Dict, List, Optional
 from openjarvis.channels._stubs import BaseChannel, ChannelStatus
 from openjarvis.core.events import EventBus, EventType
 from openjarvis.server.session_store import SessionStore
+from openjarvis.work.policy import reply_allowed
 
 logger = logging.getLogger(__name__)
 
@@ -121,6 +122,8 @@ class ChannelBridge:
         metadata: Optional[Dict[str, Any]] = None,
         max_length: int = _DEFAULT_MAX_LENGTH,
     ) -> str:
+        if not reply_allowed(channel_type, sender_id):
+            return ""
         self._session_store.get_or_create(sender_id, channel_type)
 
         # Command routing

@@ -57,6 +57,10 @@ def is_sensitive_file(path: Union[str, Path]) -> bool:
     except ImportError:
         check = _is_sensitive_file_py
 
+    from openjarvis.work.policy import is_work_secret  # work-mode hook
+
+    if is_work_secret(Path(path)):
+        return True
     return any(check(str(candidate)) for candidate in _paths_for_policy(Path(path)))
 
 

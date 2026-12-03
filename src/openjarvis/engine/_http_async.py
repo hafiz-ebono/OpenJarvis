@@ -20,6 +20,7 @@ from openjarvis.engine._base import (
     EngineContextLengthError,
     looks_like_context_length_error,
 )
+from openjarvis.work.policy import local_httpx_options
 
 logger = logging.getLogger(__name__)
 
@@ -71,6 +72,7 @@ class AsyncHTTPEngineMixin:
             timeout=self._timeout,
             headers=getattr(self, "_headers", None),
             transport=self._async_transport,
+            **local_httpx_options(),
         )
 
     def _get_async_client(self) -> httpx.AsyncClient:

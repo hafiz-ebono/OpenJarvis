@@ -485,7 +485,12 @@ class DigestCollectTool(BaseTool):
         collected_docs: Dict[str, List[Document]] = {}
         errors: List[str] = []
 
+        from openjarvis.work.sources import source_enabled  # lazy: work-mode hook
+
         for source in sources:
+            if not source_enabled(source):
+                errors.append(f"Connector '{source}' is off")
+                continue
             if not ConnectorRegistry.contains(source):
                 errors.append(f"Connector '{source}' not available")
                 continue

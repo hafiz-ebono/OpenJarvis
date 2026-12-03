@@ -11,6 +11,7 @@ import logging
 from typing import TYPE_CHECKING, Any, Optional
 
 from openjarvis.speech.elevenlabs_tts import _DEFAULT_VOICE_ID as _ELEVENLABS_VOICE_ID
+from openjarvis.work.policy import LOCAL_TTS, work_mode
 
 if TYPE_CHECKING:
     from openjarvis.core.config import JarvisConfig
@@ -53,7 +54,8 @@ def get_tts_backend(
 
     seen = attempted if attempted is not None else set()
 
-    for key in dict.fromkeys((preferred, *TTS_BACKEND_ORDER)):
+    order = (LOCAL_TTS,) if work_mode() else (preferred, *TTS_BACKEND_ORDER)
+    for key in dict.fromkeys(order):
         if not key or key in seen:
             continue
         seen.add(key)

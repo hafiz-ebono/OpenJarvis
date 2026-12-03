@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from openjarvis.core.paths import get_config_dir
+from openjarvis.work.policy import reply_allowed
 
 logger = logging.getLogger(__name__)
 
@@ -89,7 +90,9 @@ def run_slack_daemon(
     @app.event("message")
     def handle_dm(event: dict, say: Any) -> None:
         text = event.get("text", "")
-        if not text:
+        if not text or not reply_allowed(
+            "slack", event.get("user", ""), direct=event.get("channel_type") == "im"
+        ):
             return
 
         ts = event.get("ts", "")
