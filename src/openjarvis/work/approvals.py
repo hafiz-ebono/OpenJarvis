@@ -27,6 +27,7 @@ from openjarvis.tools.approval_store import (
     ApprovalStore,
     PendingAction,
 )
+from openjarvis.work import activity
 
 _WRITE_LOCK = threading.Lock()
 UNOBSERVED_NOTE = (
@@ -44,8 +45,11 @@ def _now() -> str:
 
 def _write(
     store: ApprovalStore, sql: str, args: tuple, *, returning: bool = True
-) -> Optional[int]:
-    """Run one UPDATE and commit; rowcount, or None if the DB is busy/locked."""
+) -> Optional[list]:
+    """Run one write and commit; the changed ids, or None if the DB is busy.
+
+    Without ``returning`` the ids are unknown: one ``None`` per changed row.
+    """
     # ponytail: reaches into the store's connection; one conditional UPDATE is
     # the whole race guard (SQLite serialises writers, rowcount says who won).
     # Count via RETURNING rows, not rowcount: rowcount comes from
@@ -56,11 +60,12 @@ def _write(
     with _WRITE_LOCK:
         try:
             if returning:
-                n = len(store._conn.execute(sql + " RETURNING id", args).fetchall())
+                rows = store._conn.execute(sql + " RETURNING id", args).fetchall()
+                ids = [r[0] for r in rows]
             else:  # upstream store: no SQLite >= 3.35 needed with work mode off
-                n = store._conn.execute(sql, args).rowcount
+                ids = [None] * store._conn.execute(sql, args).rowcount
             store._conn.commit()
-            return n
+            return ids
         except sqlite3.OperationalError:
             store._conn.rollback()
             return None
@@ -85,17 +90,28 @@ def transition(
         (dst, now, action_id, src, now, int(work)),
         returning=work,
     )
-    return None if n is None else n == 1
+    return None if n is None else len(n) == 1
 
 
 def expire(store: ApprovalStore) -> None:
     """Mark pending AND approved rows past their TTL as expired (best effort)."""
-    _write(
-        store,
-        "UPDATE pending_actions SET status = ? "
-        "WHERE status IN (?, ?) AND expires_at <= ?",
-        (STATUS_EXPIRED, STATUS_PENDING, STATUS_APPROVED, _now()),
-    )
+    for raw in (
+        _write(
+            store,
+            "UPDATE pending_actions SET status = ? "
+            "WHERE status IN (?, ?) AND expires_at <= ?",
+            (STATUS_EXPIRED, STATUS_PENDING, STATUS_APPROVED, _now()),
+        )
+        or []
+    ):
+        _log(store, "system", "Expired", raw)
+
+
+def _log(store: ApprovalStore, who, what: str, raw: str, note: str = "") -> None:
+    """One activity line naming the tool and item, never its args or detail."""
+    a = store.get_action(raw)
+    if _is_work(a):
+        activity.log(who, "approval", f"{what}: {a.action_type} (w-{raw}){note}")
 
 
 def work_store() -> ApprovalStore:
@@ -245,7 +261,9 @@ def queue(
         "timeout": timeout,
         "instance": instance,
     }
-    return _item(store, store.queue_action(tool, desc, payload, provenance, WORK_TIER))
+    a = store.queue_action(tool, desc, payload, provenance, WORK_TIER)
+    activity.log("assistant", "approval", f"Asked to run: {tool} (w-{a.id})")
+    return _item(store, a)
 
 
 def decide(
@@ -257,6 +275,8 @@ def decide(
     ok = transition(store, raw, STATUS_PENDING, dst, work=True)
     if ok is None:
         return None
+    if ok:
+        _log(store, "user", "Approved" if approve else "Rejected", raw)
     item = get(store, raw)
     return ok, item.state if item else "missing"
 
@@ -276,16 +296,29 @@ def record(
     detail: str,
 ) -> bool:
     """Store the outcome once. False: the DB stayed busy (nothing written)."""
-    return (
-        _write(
-            store,
-            "INSERT OR IGNORE INTO work_outcomes (id, outcome, detail, finished_at) "
-            "SELECT id, ?, ?, ? FROM pending_actions "
-            f"WHERE id = ? AND status = ? AND {_IS_WORK}",
-            (outcome, detail, _now(), _raw(item_id), STATUS_EXECUTED, 1),
-        )
-        is not None
+    ids = _write(
+        store,
+        "INSERT OR IGNORE INTO work_outcomes (id, outcome, detail, finished_at) "
+        "SELECT id, ?, ?, ? FROM pending_actions "
+        f"WHERE id = ? AND status = ? AND {_IS_WORK}",
+        (outcome, detail, _now(), _raw(item_id), STATUS_EXECUTED, 1),
     )
+    if ids is None:
+        return False
+    for raw in ids:  # empty when already recorded: logged once
+        what, note = _OUTCOME_TEXT[outcome]
+        _log(store, "system", what, raw, note)
+    return True
+
+
+_OUTCOME_TEXT = {
+    "done": ("Done", ""),
+    "failed": ("Failed", ""),
+    "unknown": (
+        "Outcome unknown",
+        "; check the outside system before trying again",
+    ),
+}
 
 
 def record_retrying(
