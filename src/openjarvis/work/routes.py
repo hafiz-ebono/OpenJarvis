@@ -7,9 +7,10 @@ the work store; the rest stay in the upstream store.
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
 from typing import Any
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
 
 from openjarvis.tools.approval_store import (
     STATUS_APPROVED,
@@ -17,8 +18,8 @@ from openjarvis.tools.approval_store import (
     STATUS_PENDING,
     ApprovalStore,
 )
+from openjarvis.work import activity, gate, runner, tasks
 from openjarvis.work import approvals as ap
-from openjarvis.work import runner
 from openjarvis.work.policy import work_mode
 
 router = APIRouter()
@@ -67,6 +68,23 @@ async def approval_status(item_id: str) -> dict[str, Any]:
     if out is None:
         raise HTTPException(status_code=404, detail="Action not found")
     return out
+
+
+@router.get("/v1/work/state")
+def work_state(request: Request) -> dict[str, Any]:
+    """Work page state: the task agent, newest activity, items a person waits on."""
+    if not work_mode():  # before recent(), which creates the activity DB
+        raise HTTPException(status_code=404, detail="Not found")
+    manager = getattr(request.app.state, "agent_manager", None)
+    return {
+        "agent_id": tasks.work_agent_id(manager) if manager else None,
+        "wait_seconds": int(gate.WAIT_SECONDS),
+        "activity": activity.recent(50),
+        "waiting": [
+            {"id": i, "until": datetime.fromtimestamp(t, timezone.utc).isoformat()}
+            for i, t in gate.waiting_items().items()
+        ],
+    }
 
 
 def mount(app: Any) -> None:

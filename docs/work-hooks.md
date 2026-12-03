@@ -198,6 +198,19 @@ exists only when work mode is on and `start` launched the server.
 | `server/app.py` | `create_app`, before the static mount | `work.start.mount_bootstrap` (adds the one-shot `POST /work-auth/exchange`; a no-op unless work mode is on, an access key is set and `start` passed a token hash) | `test_bootstrap_route.py::test_create_app_mounts_bootstrap_hook` (off: `test_bootstrap_route.py::test_exchange_not_mounted_when_off`) |
 | `frontend/src/main.tsx` (repository path) | pre-render, after `initApiBase` | `consumeBootstrapToken` from `frontend/src/work/bootstrap.ts` (a no-op without the `#ojw=` hash) | `test_bootstrap_route.py::test_main_tsx_calls_bootstrap`, `frontend/src/work/bootstrap.test.ts` |
 
+## Work page
+
+Task changes made through the upstream task routes are logged to the work
+activity feed when the task belongs to the Work Assistant agent (`who` is
+`user`). `task_event` returns its argument unchanged and does nothing with
+work mode off.
+
+| File | Function | What it calls | Covering test |
+|---|---|---|---|
+| `server/agent_manager_routes.py` | `create_task` (and the module-top `from openjarvis.work import tasks as work_tasks`) | `work.tasks.task_event(..., "added")` on the created task | `test_work_state_route.py::test_task_route_hooks_log_user_activity` (off: `test_work_state_route.py::test_task_route_hooks_noop_when_off`) |
+| `server/agent_manager_routes.py` | `update_task` | `work.tasks.task_event(..., "changed")` on the updated task | `test_work_state_route.py::test_task_route_hooks_log_user_activity` |
+| `server/agent_manager_routes.py` | `delete_task` | `work.tasks.task_event(..., "deleted")` on the task id, before the row is deleted | `test_work_state_route.py::test_task_route_hooks_log_user_activity` |
+
 ## Updating from upstream
 
 1. Fetch upstream and merge it into a new branch of the fork, in its own
