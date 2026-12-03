@@ -91,6 +91,8 @@ def transition(
         (dst, now, action_id, src, now, int(work)),
         returning=work,
     )
+    if n and work and dst == STATUS_EXPIRED:
+        _log(store, "system", "Expired", action_id)
     return None if n is None else len(n) == 1
 
 
@@ -301,6 +303,7 @@ def record(
     detail: str,
 ) -> bool:
     """Store the outcome once. False: the DB stayed busy (nothing written)."""
+    what, note = _OUTCOME_TEXT[outcome]  # a bad outcome fails before the write
     ids = _write(
         store,
         "INSERT OR IGNORE INTO work_outcomes (id, outcome, detail, finished_at) "
@@ -311,7 +314,6 @@ def record(
     if ids is None:
         return False
     for raw in ids:  # empty when already recorded: logged once
-        what, note = _OUTCOME_TEXT[outcome]
         _log(store, "system", what, raw, note)
     return True
 

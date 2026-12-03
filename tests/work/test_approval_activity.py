@@ -3,8 +3,10 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
+from openjarvis.tools.approval_store import STATUS_EXPIRED, STATUS_PENDING
 from openjarvis.work import activity
 from openjarvis.work import approvals as ap
+from openjarvis.work.policy import WorkModeError
 
 BUILTIN = "openjarvis.tools.file_write:FileWriteTool"
 
@@ -95,6 +97,32 @@ def test_activity_lookup_error_never_fails_record(s, monkeypatch):
 
     monkeypatch.setattr(s, "get_action", busy)
     assert ap.record(s, item.id, "done", "ok")
+    row = s._conn.execute(
+        "SELECT outcome FROM work_outcomes WHERE id = ?", (ap._raw(item.id),)
+    ).fetchone()
+    assert row == ("done",)
+
+
+def test_transition_to_expired_logs(s):
+    item = _q(s)
+    raw = ap._raw(item.id)
+    assert ap.transition(s, raw, STATUS_PENDING, STATUS_EXPIRED, work=True)
+    assert not ap.transition(s, raw, STATUS_PENDING, STATUS_EXPIRED, work=True)
+    expired = _lines("system")
+    assert len(expired) == 1 and expired[0]["text"].startswith("Expired")
+    assert item.id in expired[0]["text"]
+
+
+def test_work_mode_error_in_logging_propagates_after_commit(s, monkeypatch):
+    item = _q(s)
+
+    def unreadable():
+        raise WorkModeError("unreadable")
+
+    monkeypatch.setattr(activity, "work_mode", unreadable)
+    with pytest.raises(WorkModeError):
+        ap.decide(s, item.id, True)
+    assert ap.get(s, item.id).state == "approved"
 
 
 def test_approval_activity_off(work_off):
