@@ -26,6 +26,14 @@ describe('work api', () => {
     fetchMock.mockResolvedValue(json(404));
     expect(await (await load()).fetchWorkState()).toBeNull();
   });
+  it('an HTML 200 (SPA catch-all) means work is off', async () => {
+    const html = () => new Response('<html></html>', { status: 200, headers: { 'Content-Type': 'text/html' } });
+    fetchMock.mockImplementation(async () => html());
+    const m = await load();
+    expect(await m.fetchWorkState()).toBeNull();
+    expect(await m.fetchSourceHealth()).toBeNull();
+    expect(await m.workEnabled()).toBe(false);
+  });
   it('fetchWorkState throws WorkSettingError on 500', async () => {
     fetchMock.mockResolvedValue(json(500));
     const m = await load();

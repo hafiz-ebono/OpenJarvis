@@ -40,11 +40,16 @@ export type SourceHealth = {
 
 export class WorkSettingError extends Error {}
 
+// Work mode off: the router is unmounted, so the SPA catch-all may answer 200 HTML.
+const notWork = (res: Response) =>
+  res.status === 404 ||
+  (res.ok && !(res.headers.get('content-type') ?? '').includes('application/json'));
+
 const JSON_H = { 'Content-Type': 'application/json' };
 
 export async function fetchWorkState(): Promise<WorkState | null> {
   const res = await apiFetch('/v1/work/state');
-  if (res.status === 404) return null;
+  if (notWork(res)) return null;
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));
     throw new WorkSettingError(
@@ -70,7 +75,7 @@ export function workEnabled(): Promise<boolean | 'unreadable'> {
 
 export async function fetchSourceHealth(): Promise<SourceHealth[] | null> {
   const res = await apiFetch('/v1/work/sources');
-  if (res.status === 404) return null;
+  if (notWork(res)) return null;
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));
     throw new WorkSettingError(
