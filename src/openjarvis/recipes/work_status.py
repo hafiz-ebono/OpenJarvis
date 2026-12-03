@@ -274,8 +274,10 @@ def collect_material(
     repos: Sequence[str] = (),
     collectors: Optional[Dict[str, Collector]] = None,
     tools: Optional[list] = None,
-) -> tuple[Dict[str, str], list[str], list[str]]:
-    """Collect every source that is on: ``(material, failed lines, off names)``.
+) -> tuple[Dict[str, str], list[str], list[str], list[str]]:
+    """Collect every source that is on.
+
+    Returns ``(material, failed lines, off names, failed names)``.
 
     Off sources are not collected, not recorded and left out of ``material``.
     A failed source's line is both in ``failed`` and its ``material`` entry.
@@ -289,6 +291,7 @@ def collect_material(
     material: Dict[str, str] = {}
     failed: list[str] = []
     off: list[str] = []
+    failed_names: list[str] = []
     try:
         since = datetime.now(timezone.utc) - timedelta(hours=window_hours)
         collectors = collectors or default_collectors(repos)
@@ -306,6 +309,7 @@ def collect_material(
                 shown = _safe(exc) if modes is None else safe_reason(exc)
                 line = f"{name} unavailable: {type(exc).__name__}: {shown}"
                 failed.append(line)
+                failed_names.append(name)
                 material[name] = line
                 if modes is not None:
                     record_result(source, False, shown)
@@ -315,7 +319,7 @@ def collect_material(
     finally:
         if owned:
             close_mcp_clients(tools)
-    return material, failed, off
+    return material, failed, off, failed_names
 
 
 def run_status(
@@ -327,7 +331,7 @@ def run_status(
     summarize: Callable[[str], str] = _ask,
     tools: Optional[list] = None,
 ) -> str:
-    material, failed, off = collect_material(
+    material, failed, off, _ = collect_material(
         config,
         window_hours=window_hours,
         repos=repos,

@@ -280,3 +280,30 @@ def test_brief_logs_activity(on, monkeypatch):
 def test_brief_round_trips(on):
     b, _ = _run()
     assert brief.Brief.from_dict(b.to_dict()) == b
+
+
+def test_all_off_makes_no_model_call(on, monkeypatch):
+    sources.write_sources({})
+    logged, calls = [], []
+    monkeypatch.setattr(brief, "log", lambda *a: logged.append(a))
+    b, _ = _run(summarize=lambda p: calls.append(p) or "X")
+    assert calls == []
+    assert (b.text, b.error) == ("", brief.NO_SOURCES)
+    assert b.answered == [] and b.failed == []
+    assert b.off == list(ws.SOURCES)
+    assert brief.load_state()["last"]["error"] == brief.NO_SOURCES
+    assert logged == [("user", "brief", "Brief ran: 0 sources answered, 0 failed")]
+
+
+def test_brief_state_refuses_symlink(on, tmp_path):
+    target = tmp_path / "elsewhere.json"
+    target.write_text(json.dumps({"daily_at": "08:00"}))
+    brief.brief_path().symlink_to(target)
+    with pytest.raises(WorkModeError, match="symbolic link"):
+        brief.load_state()
+    with pytest.raises(WorkModeError, match="symbolic link"):
+        brief.update_state(daily_at="09:00")
+    with pytest.raises(WorkModeError, match="symbolic link"):
+        _run()
+    assert brief.brief_path().is_symlink()
+    assert json.loads(target.read_text()) == {"daily_at": "08:00"}

@@ -20,10 +20,14 @@ from openjarvis.core.paths import get_config_dir
 from openjarvis.recipes import work_status
 from openjarvis.security.file_utils import secure_write_text
 from openjarvis.work.activity import log
+from openjarvis.work.files import _refuse_symlink
 from openjarvis.work.policy import WorkModeError
 
 _DAILY_AT = re.compile(r"([01]\d|2[0-3]):[0-5]\d")
+NO_SOURCES = "No sources are on. Turn one on under Sources."
 _DEFAULTS = {"daily_at": None, "last_scheduled_day": None, "last": None}
+# ponytail: one-process lock; a second server process on the same config dir
+# could interleave writes. Add a file lock (fcntl) if that ever happens.
 _state_lock = threading.Lock()  # every write: reload, merge, write
 _run_lock = threading.Lock()  # one brief at a time
 
@@ -80,6 +84,7 @@ def parse_daily_at(value: Optional[str]) -> Optional[str]:
 def load_state() -> dict:
     """The stored state; anything unreadable or invalid reads as its default."""
     state = dict(_DEFAULTS)
+    _refuse_symlink(brief_path())  # WorkModeError: never read a link's target
     try:
         data = json.loads(brief_path().read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -111,6 +116,7 @@ def update_state(**changes: Any) -> dict:
     if "daily_at" in changes:
         changes["daily_at"] = parse_daily_at(changes["daily_at"])
     with _state_lock:
+        _refuse_symlink(brief_path())
         state = load_state()
         state.update(changes)
         secure_write_text(brief_path(), json.dumps(state, indent=2), mode=0o600)
@@ -156,15 +162,18 @@ def run_brief(
         raise BriefBusy("A brief is already running")
     try:
         started = _now()
-        material, failed, off = work_status.collect_material(
+        material, failed, off, failed_names = work_status.collect_material(
             config, collectors=collectors
         )
         names = [n for n in work_status.SOURCES if n in material]
-        answered = [n for n in names if material[n] not in failed]
+        answered = [n for n in names if n not in failed_names]
         prompt = work_status.build_status_prompt(material=material, names=names)
         text, error = "", ""
         try:
-            text = (summarize or work_status._ask)(prompt)
+            if material:
+                text = (summarize or work_status._ask)(prompt)
+            else:  # every source off: nothing to summarize, no model call
+                error = NO_SOURCES
         except WorkModeError as exc:
             error = exc.message
         except Exception as exc:  # never store or log its text
