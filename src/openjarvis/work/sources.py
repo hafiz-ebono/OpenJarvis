@@ -10,6 +10,7 @@ import http.client
 import imaplib
 import json
 import os
+import sqlite3
 import urllib.error
 import urllib.request
 from collections.abc import MutableMapping
@@ -394,6 +395,10 @@ RESTART = (
     "Restart the server (uv run jarvis work start) to apply tool changes; "
     "a running server keeps its current tools until then."
 )
+NOT_CLEARED = (
+    "Deleted text is fully cleared from disk at the next "
+    "`uv run jarvis work start` (start purges before serving)."
+)
 TOOLS_OVERRIDE = "[tools] enabled overrides [agent] tools; remove it or edit it by hand"
 
 
@@ -450,6 +455,16 @@ def apply_trello(doc: Any, mode: str) -> bool:
     return upsert_mcp_server(doc, trello_mcp_entry(mode))
 
 
+def _purge_pending() -> Path:
+    return get_config_dir() / "work-purge-pending"
+
+
+def tools_enabled_set(doc: Any) -> bool:
+    """``[tools] enabled`` is set, so it overrides ``[agent] tools``."""
+    tools = doc.get("tools")
+    return isinstance(tools, MutableMapping) and bool(_plain(tools.get("enabled")))
+
+
 def purge_off_sources(
     *, store: KnowledgeStore | None = None, state_db: str = ""
 ) -> int:
@@ -501,9 +516,23 @@ def purge_off_sources(
         if removed:
             conn.execute("INSERT INTO knowledge_fts(knowledge_fts) VALUES('optimize')")
             conn.commit()
-        # Every time: a reader holding the WAL (a running server) makes this a
-        # no-op, leaving old frames; the next switch, setup or start retries.
-        conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        pending = _purge_pending()
+        if removed or pending.exists():
+            # secure_delete misses stale copies left by earlier page splits:
+            # VACUUM rewrites every page, the checkpoint moves them into the
+            # file and empties the WAL. A reader (a running server) blocks
+            # that; remember it so the next purge (start) finishes the job.
+            try:
+                conn.execute("VACUUM")
+                busy = conn.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0]
+                if busy:
+                    raise sqlite3.OperationalError("database is locked")
+            except sqlite3.OperationalError:
+                secure_write_text(pending, "", mode=0o600)
+                raise
+            pending.unlink(missing_ok=True)
+        else:
+            conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
     finally:
         if own:
             store.close()
@@ -536,8 +565,7 @@ def set_mode(name: str, mode: str, *, purge=purge_off_sources) -> list[str]:
 
     target = config_target()
     doc, _ = plan_config(target, {})
-    tools = doc.get("tools")
-    if isinstance(tools, MutableMapping) and _plain(tools.get("enabled")):
+    if tools_enabled_set(doc):
         raise click.ClickException(TOOLS_OVERRIDE)
     doc, changes = plan_config(target, mode_settings(new, current_tools(doc)))
     trello_changed = apply_trello(doc, new["trello"])
@@ -547,6 +575,8 @@ def set_mode(name: str, mode: str, *, purge=purge_off_sources) -> list[str]:
         lines.append(RESTART)
     if old[name] != new[name]:
         lines.append(f"{name}: {old[name]} -> {new[name]}")
+    if choices != prev:  # the sources file is the source of truth: first
+        write_sources(choices)
     if changes or trello_changed:
         backup = write_config(target, doc)
         lines.append(f"Config written: {target}")
@@ -557,11 +587,15 @@ def set_mode(name: str, mode: str, *, purge=purge_off_sources) -> list[str]:
         if trello_changed:
             what = "removed" if new["trello"] == "off" else f"({new['trello']})"
             lines.append(f"  tools.mcp.servers: trello entry {what}")
-    if choices != prev:
-        write_sources(choices)
     if old["mail"] == "off" and new["mail"] != "off":
         lines.append(UNREDACTED)
-    removed = purge()
+    try:
+        removed = purge()
+    except sqlite3.OperationalError as exc:
+        if "locked" not in str(exc) and "busy" not in str(exc):
+            raise
+        lines.append(NOT_CLEARED)
+        return lines
     if removed:
         lines.append(f"Removed {removed} indexed items of sources that are off.")
     return lines
@@ -569,6 +603,7 @@ def set_mode(name: str, mode: str, *, purge=purge_off_sources) -> list[str]:
 
 __all__ = [
     "CONNECTORS",
+    "NOT_CLEARED",
     "RESTART",
     "TOOLS_OVERRIDE",
     "agent_tools",
@@ -597,6 +632,7 @@ __all__ = [
     "source_modes",
     "sources_path",
     "status",
+    "tools_enabled_set",
     "sync_allowed",
     "trello_mcp_entry",
     "write_sources",

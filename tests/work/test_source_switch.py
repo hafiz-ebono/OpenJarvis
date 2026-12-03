@@ -454,3 +454,67 @@ def test_terminal_tools_follow_modes(work_on, terminal):
 def test_terminal_tools_work_off_unchanged(work_off, terminal):
     sources.write_sources({"trello": "off", "mail": "off"})
     assert _built(terminal) == set(TRELLO_READ_TOOLS)
+
+
+def _marker_on_disk(tmp_path):
+    files = (tmp_path / "knowledge.db", tmp_path / "knowledge.db-wal")
+    return [p.name for p in files if p.exists() and MARKER.encode() in p.read_bytes()]
+
+
+def _fill(store, n=200):
+    for i in range(n):  # enough rows to force page splits
+        store.store(f"x {MARKER} y {i}", source="gdrive", doc_id=f"g{i}", title="T")
+        store.store(f"keep {i}", source="slack", doc_id=f"s{i}", title="K")
+
+
+def test_purge_scrubs_page_splits(cfg, index, tmp_path):
+    store, state = index
+    sources.write_sources({"gdrive": "off"})
+    _fill(store)
+    assert purge_off_sources(store=store, state_db=state) == 200
+    assert _marker_on_disk(tmp_path) == []
+    assert _count(tmp_path / "knowledge.db", "source='slack'") == 200
+
+
+def test_set_mode_with_server_reading_says_when_cleared(cfg, index, tmp_path):
+    store, state = index
+    sources.write_sources({"gdrive": "read"})
+    _fill(store)
+    reader = sqlite3.connect(tmp_path / "knowledge.db")  # a running server
+    reader.execute("BEGIN")
+    reader.execute("SELECT COUNT(*) FROM knowledge_chunks").fetchone()
+    try:
+        lines = set_mode(
+            "gdrive",
+            "off",
+            purge=partial(purge_off_sources, store=store, state_db=state),
+        )
+    finally:
+        reader.rollback()
+        reader.close()
+    assert sources.NOT_CLEARED in lines
+    assert _count(tmp_path / "knowledge.db", "source='gdrive'") == 0
+    # Start (no server yet) finishes the job, though nothing is left to delete.
+    assert purge_off_sources(store=store, state_db=state) == 0
+    assert _marker_on_disk(tmp_path) == []
+
+
+def test_set_mode_writes_sources_before_config(cfg, index, monkeypatch):
+    order = []
+    monkeypatch.setattr(sources, "write_sources", lambda c: order.append("sources"))
+    monkeypatch.setattr(
+        sources, "write_config", lambda p, d: order.append("config") or None
+    )
+    set_mode("trello", "read")
+    assert order == ["sources", "config"]
+
+
+def test_setup_warns_when_tools_enabled(tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    home.mkdir(mode=0o700)
+    monkeypatch.setenv("OPENJARVIS_HOME", str(home))
+    monkeypatch.delenv("OPENJARVIS_CONFIG", raising=False)
+    get_config_path().write_text('[tools]\nenabled = "x"\n')
+    result = _run(["--yes"], f"{SENTINEL}\n" + "n\n" * 6, FakeTesters())
+    assert result.exit_code == 0, result.output
+    assert sources.TOOLS_OVERRIDE in result.output

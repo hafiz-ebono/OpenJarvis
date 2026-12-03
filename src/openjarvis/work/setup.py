@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import secrets
+import sqlite3
 from dataclasses import dataclass
 from typing import Callable
 
@@ -200,6 +201,8 @@ def run_setup(
     }
     doc, changes = plan_config(target, settings)
     mcp_changed = src.apply_trello(doc, choices["trello"])
+    if src.tools_enabled_set(doc):
+        click.echo(f"warning: {src.TOOLS_OVERRIDE}")
     if not trello and any(saved.get(n) for n in src.TRELLO_ENV):
         click.echo(f"Trello is off; its keys remain in {env_file}.")
     if mail:
@@ -245,9 +248,15 @@ def run_setup(
         else:
             click.echo(f"FAIL {name}: {message} (setup continues)")
     src.write_sources(choices)
-    removed = src.purge_off_sources()
-    if removed:
-        click.echo(f"Removed {removed} indexed items of sources that are off.")
+    try:
+        removed = src.purge_off_sources()
+    except sqlite3.OperationalError as exc:  # a running server holds the index
+        if "locked" not in str(exc) and "busy" not in str(exc):
+            raise
+        click.echo(src.NOT_CLEARED)
+    else:
+        if removed:
+            click.echo(f"Removed {removed} indexed items of sources that are off.")
 
     # (7) Summary.
     on_list = [k for k, v in choices.items() if v and v != "off"]
