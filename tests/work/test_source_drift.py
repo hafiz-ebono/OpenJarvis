@@ -299,3 +299,68 @@ def test_terminal_has_no_trello_tools_when_off(trello_cfg, monkeypatch):
         loaded.clear()
         wat.build_work_tools(config, interactive=interactive)
         assert "trello" not in loaded
+
+
+def test_approved_trello_item_never_runs_after_trello_off(work_on):
+    from openjarvis.work import approvals as ap
+    from openjarvis.work import free_list, gate, runner
+
+    sources.write_sources({"trello": "propose"})
+    calls: list[str] = []
+    tool = _trello_tool("add_comment", calls)
+    store = ap.work_store()
+    try:
+        item = ap.queue(
+            store,
+            "add_comment",
+            free_list.provenance(tool),
+            {"x": "y"},
+            timeout=5.0,
+            instance=gate.live_token(tool),
+        )
+        sources.write_sources({"trello": "off"})
+        ap.decide(store, item.id, True)
+    finally:
+        store.close()
+    done = runner.run_item(item.id)
+    assert done.state == "failed"
+    assert done.detail == "Trello is off in work mode."
+    assert calls == []
+
+
+def test_waiting_chat_trello_call_refused_after_trello_off(work_on, monkeypatch):
+    import threading
+
+    from openjarvis.work import approvals as ap
+    from openjarvis.work import gate
+
+    monkeypatch.setattr(gate, "POLL_SECONDS", 0.02)
+    sources.write_sources({"trello": "propose"})
+    calls: list[str] = []
+    tool = _trello_tool("add_comment", calls)
+    out = {}
+
+    def on_queued(item):
+        out["id"] = item.id
+        sources.write_sources({"trello": "off"})  # switched off while waiting
+        store = ap.work_store()
+        try:
+            ap.decide(store, item.id, True)
+        finally:
+            store.close()
+
+    def worker():
+        with gate.user_waiting(on_queued):
+            out["result"] = _execute(tool)
+
+    th = threading.Thread(target=worker)
+    th.start()
+    th.join(10)
+    assert out["result"].success is False
+    assert "Trello is off in work mode." in out["result"].content
+    assert calls == []
+    store = ap.work_store()
+    try:
+        assert ap.get(store, out["id"]).state == "failed"
+    finally:
+        store.close()

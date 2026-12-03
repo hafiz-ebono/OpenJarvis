@@ -231,6 +231,11 @@ def _prepare(item_id: str):
     if item.provenance.startswith("agent_run:"):
         return AGENT_RUN
     timeout = float(raw.payload.get("timeout") or 30.0)
+    if item.provenance.startswith(f"mcp:{fl.TRELLO_SERVER}:"):
+        from openjarvis.work.sources import trello_off  # sources imports us
+
+        if trello_off():  # approved, then Trello was switched off: build nothing
+            return fl.TRELLO_OFF
     tool = resolve_tool(item, None)
     if tool is None:
         return NOT_RESOLVED

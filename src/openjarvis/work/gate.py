@@ -287,9 +287,14 @@ def check(
         if not present or not _acquire():
             return _queued(name, item.id)
         try:
-            return _wait(store, name, item.id)
+            approval = _wait(store, name, item.id)
         finally:
             _release()
+        if approval.args is not None and fl.trello_refused(tool):
+            # Claimed, but Trello was switched off while we waited.
+            ap.record_retrying(store, item.id, "failed", fl.TRELLO_OFF)
+            return Approval(item.id, None, _result(name, item.id, fl.TRELLO_OFF))
+        return approval
     finally:
         store.close()
 

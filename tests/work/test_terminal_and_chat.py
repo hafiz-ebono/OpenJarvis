@@ -384,6 +384,8 @@ def test_build_work_tools_has_no_writes_with_work_off(work_off, tmp_path, fake_m
 def test_trello_write_runs_from_stored_content_on_server(work_on, monkeypatch):
     import openjarvis.mcp.loader as loader
 
+    (work_on.parent / "work-sources.toml").write_text('trello = "propose"\n')
+
     work_on.write_text(
         "[work]\nenabled = true\n[tools.mcp]\nenabled = true\n"
         'servers = \'[{"name": "trello", "command": "npx"}]\'\n'
