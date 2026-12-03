@@ -214,6 +214,7 @@ work mode off.
 | `security/capabilities.py` | `DEFAULT_TOOL_CAPABILITIES` | inventory rows `work_task_list: MEMORY_READ`, `work_task_add` and `work_task_update: MEMORY_WRITE` | `tests/security/test_capabilities.py::TestCapabilityPolicy::test_every_registered_builtin_has_an_explicit_inventory_entry` |
 | `frontend/src/App.tsx` (repository path) | routes | `<Route path="work" element={<WorkPage />} />` (the page shows "Work mode is off." with work mode off) | `frontend/src/work/WorkPage.test.tsx::hooks present` |
 | `frontend/src/components/Sidebar/Sidebar.tsx` (repository path) | `Sidebar` | `useWorkNav()` appends the Work entry to `navItems`; it returns null (entry hidden) unless work mode is on | `frontend/src/work/WorkPage.test.tsx::hooks present` |
+| `frontend/src/components/Chat/ChatArea.tsx` (repository path) | `ChatArea`, after the streaming dots | `<ChatApprovalCards />` from `frontend/src/work/ChatApprovalCards.tsx`; it renders nothing and never polls unless work mode is on and the current chat is streaming, then shows only the items the gate is waiting on | `frontend/src/work/ChatApprovalCards.test.tsx::ChatArea hook present` (off: `chat cards render nothing when work is off`) |
 
 ## Updating from upstream
 

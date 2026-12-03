@@ -24,7 +24,8 @@ export function decisionResult(status: string): { label: string; final: boolean 
 export async function decideLabel(id: string, approve: boolean): Promise<string> {
   try {
     const r = await decideWork(id, approve);
-    return LABEL[r.status] ?? `Already ${r.status}`;
+    // A 409 means someone already decided it: say so, never look like this click worked.
+    return r.ok || r.status === 'gone' || r.status === 'busy' ? LABEL[r.status] : `Already ${r.status}`;
   } catch {
     return LABEL.busy;
   }
