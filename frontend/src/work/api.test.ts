@@ -97,6 +97,13 @@ describe('work api', () => {
     fetchMock.mockResolvedValueOnce(json(200, { id: 't1' })).mockResolvedValueOnce(json(500));
     await expect(m.addTask('a', 'd', 'P')).rejects.toThrow('not saved');
   });
+  it('fetchSourceHealth 500 detail becomes the WorkSettingError message', async () => {
+    fetchMock.mockResolvedValue(json(500, { detail: 'work-sources.toml is not valid' }));
+    const m = await load();
+    const err = await m.fetchSourceHealth().catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(m.WorkSettingError);
+    expect((err as Error).message).toBe('work-sources.toml is not valid');
+  });
   it('fetchSourceHealth returns null on 404', async () => {
     fetchMock.mockResolvedValue(json(404));
     expect(await (await load()).fetchSourceHealth()).toBeNull();

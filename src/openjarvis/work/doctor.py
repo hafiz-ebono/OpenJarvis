@@ -12,8 +12,10 @@ import importlib.util
 import json
 import os
 import shutil
+import sqlite3
 import stat
 import subprocess
+from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
@@ -125,19 +127,24 @@ def _claude_live(key: str, env_linked: bool) -> Check:
     return Check(name, "PASS", "one tiny Claude call worked.")
 
 
-def _indexed_sources() -> list[str]:
-    """``source`` names in the default knowledge index; never creates it."""
-    from openjarvis.connectors.store import KnowledgeStore
+def _indexed_sources() -> list[str] | None:
+    """``source`` names in the default knowledge index, read-only; ``None`` if
+    it cannot be read. Never creates or changes the index."""
     from openjarvis.core import config as core_config
 
     path = core_config.DEFAULT_CONFIG_DIR / "knowledge.db"
     if not path.exists():
         return []
-    store = KnowledgeStore(db_path=path)
     try:
-        return store.distinct_sources()
-    finally:
-        store.close()
+        uri = f"{path.as_uri()}?mode=ro"
+        with closing(sqlite3.connect(uri, uri=True, timeout=1)) as conn:
+            rows = conn.execute(
+                "SELECT DISTINCT source FROM knowledge_chunks "
+                "WHERE source IS NOT NULL AND source != ''"
+            ).fetchall()
+    except sqlite3.Error:
+        return None
+    return [r[0] for r in rows]
 
 
 def _google_sign_in() -> Check | None:
@@ -157,7 +164,7 @@ def _google_sign_in() -> Check | None:
             continue
         if not isinstance(data, dict):
             continue
-        if not (data.get("access_token") or data.get("refresh_token")):
+        if not any(data.get(k) for k in ("access_token", "refresh_token", "token")):
             continue  # client id and secret only: no sign-in
         found = True
         scopes = str(data.get("scope") or "").split()
@@ -280,15 +287,18 @@ def run_checks(
     for h in health:
         ok = h.state in ("off", "ok")
         add(Check(f"{h.name} source", "PASS" if ok else "WARN", h.detail))
-    indexed = set(_indexed_sources())
-    for h in health:
-        if h.mode == "off" and indexed & set(src.INDEX_SOURCES.get(h.name, ())):
+    off = [h.name for h in health if h.mode == "off" and h.name in src.INDEX_SOURCES]
+    indexed = _indexed_sources() if off else []
+    if indexed is None:
+        add(Check("indexed off source", "WARN", "index could not be read"))
+    for name in off if indexed else ():
+        if set(indexed) & set(src.INDEX_SOURCES[name]):
             add(
                 Check(
                     "indexed off source",
                     "FAIL",
-                    f"{h.name}; run uv run jarvis work start or "
-                    f"uv run jarvis work sources {h.name} off",
+                    f"{name}; run uv run jarvis work start or "
+                    f"uv run jarvis work sources {name} off",
                 )
             )
     google = _google_sign_in()

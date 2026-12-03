@@ -60,7 +60,12 @@ export function workEnabled(): Promise<boolean | 'unreadable'> {
 export async function fetchSourceHealth(): Promise<SourceHealth[] | null> {
   const res = await apiFetch('/v1/work/sources');
   if (res.status === 404) return null;
-  if (!res.ok) throw new Error(`Failed: ${res.status}`);
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}));
+    throw new WorkSettingError(
+      typeof body?.detail === 'string' ? body.detail : `Sources unreadable: ${res.status}`,
+    );
+  }
   const data = await res.json();
   return data.sources ?? [];
 }

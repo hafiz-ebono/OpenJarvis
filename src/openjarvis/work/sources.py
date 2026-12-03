@@ -641,23 +641,45 @@ def safe_reason(exc: BaseException) -> str:
     return _reason(exc)
 
 
-def _read_health() -> dict[str, dict]:
+def _valid_record(rec: Any) -> bool:
+    if not isinstance(rec, dict) or not isinstance(rec.get("ok"), bool):
+        return False
+    at = rec.get("at")
+    if at is None:
+        return True
+    try:
+        datetime.fromisoformat(at)
+    except (TypeError, ValueError):
+        return False
+    return True
+
+
+def _read_health() -> dict[str, dict] | None:
+    """Recorded results; ``None`` when the file is damaged (fail closed)."""
     path = health_path()
     _refuse_symlink(path)
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
         return {}
-    except (OSError, ValueError):  # a damaged record is no record; never a mode
-        return {}
+    except (OSError, ValueError):
+        return None
     if not isinstance(data, dict):
-        return {}
-    return {k: v for k, v in data.items() if k in SOURCES and isinstance(v, dict)}
+        return None
+    data = {k: v for k, v in data.items() if k in SOURCES}
+    return data if all(_valid_record(v) for v in data.values()) else None
 
 
 def record_result(name: str, ok: bool, reason: str = "") -> None:
-    """Save the last ``run_status`` result of *name* (0600, written whole)."""
+    """Save the last ``run_status`` result of *name* (0600, written whole).
+
+    A damaged file is replaced with every other source marked failed, so no
+    earlier failure turns into ``ok``.
+    """
     data = _read_health()
+    if data is None:
+        failed = {"ok": False, "reason": "sync error", "at": None}
+        data = {n: dict(failed) for n in SOURCES}
     data[name] = {
         "ok": ok,
         "reason": "" if ok else (reason if reason in FIXED_REASONS else "sync error"),
@@ -705,8 +727,11 @@ def source_health(config: Any = None, *, live: bool = False) -> list[SourceHealt
         if mode == "off":
             out.append(SourceHealth(name, mode, "off", "off", None))
             continue
+        if recorded is None:  # damaged record file: never reads as ok
+            out.append(SourceHealth(name, mode, "failed", "sync error", None))
+            continue
         rec = recorded.get(name, {})
-        at = rec.get("at") if isinstance(rec.get("at"), str) else None
+        at = rec.get("at")
         offline = status(name, choices)
         if not offline.ok:
             out.append(SourceHealth(name, mode, "not set up", offline.message, at))

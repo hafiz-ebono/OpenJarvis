@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import json
 import os
+import sqlite3
 import stat
+from contextlib import closing
 from types import SimpleNamespace
 
 import pytest
@@ -209,6 +211,24 @@ def test_hand_edited_health_file_shows_fixed_reason(work_on, set_up):
     assert _health()["gdrive"].detail == "sync error"
 
 
+@pytest.mark.parametrize(
+    "damage",
+    [
+        "not json {",
+        "[1, 2]",
+        json.dumps({"gdrive": "broken"}),
+        json.dumps({"gdrive": {"ok": True, "reason": "", "at": "yesterday"}}),
+    ],
+)
+def test_damaged_health_file_fails_closed(work_on, set_up, damage):
+    sources.write_sources({"gdrive": "read", "trello": "read"})
+    sources.record_result("gdrive", False, "timeout")
+    sources.health_path().write_text(damage)
+    for h in sources.source_health():
+        if h.mode != "off":
+            assert (h.state, h.detail) == ("failed", "sync error")
+
+
 def test_not_set_up(work_on, monkeypatch):
     monkeypatch.delenv("TRELLO_API_KEY", raising=False)
     monkeypatch.delenv("TRELLO_TOKEN", raising=False)
@@ -259,6 +279,43 @@ def test_doctor_creates_no_index(home, monkeypatch, tmp_path):  # noqa: F811
     assert not (tmp_path / "sync_state.db").exists()
 
 
+def test_doctor_reads_index_without_changing_it(home, monkeypatch, tmp_path):  # noqa: F811
+    sources.write_sources({"trello": "read"})
+    store = KnowledgeStore(db_path=tmp_path / "knowledge.db")
+    store.store("words", source="slack", doc_id="s1", title="T")
+    store.close()
+    db = tmp_path / "knowledge.db"
+    before = (db.stat().st_mtime_ns, db.read_bytes())
+    result = _doctor(monkeypatch)
+    assert result.exit_code == 0, result.output
+    # A WAL reader may add empty -wal/-shm files; the index itself is unchanged.
+    assert (db.stat().st_mtime_ns, db.read_bytes()) == before
+    assert "indexed off source" not in result.output
+
+
+def test_doctor_unreadable_index_warns(home, monkeypatch, tmp_path):  # noqa: F811
+    sources.write_sources({"trello": "read"})
+    db = tmp_path / "knowledge.db"
+    with closing(sqlite3.connect(db)) as conn:  # rollback journal: locks readers
+        conn.execute("CREATE TABLE knowledge_chunks (source TEXT)")
+        conn.commit()
+    locker = sqlite3.connect(db)
+    locker.execute("BEGIN EXCLUSIVE")
+    try:
+        result = _doctor(monkeypatch)
+    finally:
+        locker.rollback()
+        locker.close()
+    assert result.exit_code == 0, result.output
+    assert _line(result.output, "indexed off source") == "WARN"
+    assert "index could not be read" in result.output
+    assert "Traceback" not in result.output
+
+    db.write_bytes(b"not a database at all, just bytes" * 10)
+    result = _doctor(monkeypatch)
+    assert _line(result.output, "indexed off source") == "WARN"
+
+
 def _token(scope=None):
     folder = get_config_dir() / "connectors"
     folder.mkdir(mode=0o700, exist_ok=True)
@@ -284,6 +341,10 @@ def test_doctor_warns_on_broad_google_token(home, monkeypatch):  # noqa: F811
     _token(f"openid {g}userinfo.email {g}drive.readonly {g}calendar.readonly")
     result = _doctor(monkeypatch)
     assert _line(result.output, "google sign-in") == "PASS"
+
+    path = get_config_dir() / "connectors" / "gdrive.json"
+    path.write_text(json.dumps({"token": "legacy"}))  # older token shape, no scope
+    assert _line(_doctor(monkeypatch).output, "google sign-in") == "WARN"
 
 
 # -- route ---------------------------------------------------------------------
