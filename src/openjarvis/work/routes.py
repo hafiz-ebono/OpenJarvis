@@ -7,11 +7,13 @@ the work store; the rest stay in the upstream store.
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import asdict
 from datetime import datetime, timezone
-from typing import Any
+from typing import Any, Optional
 
 from fastapi import APIRouter, HTTPException, Request
+from pydantic import BaseModel
 
 from openjarvis.tools.approval_store import (
     STATUS_APPROVED,
@@ -19,9 +21,9 @@ from openjarvis.tools.approval_store import (
     STATUS_PENDING,
     ApprovalStore,
 )
-from openjarvis.work import activity, gate, runner, sources, tasks
+from openjarvis.work import activity, brief, gate, runner, sources, tasks
 from openjarvis.work import approvals as ap
-from openjarvis.work.policy import WorkModeError, work_mode
+from openjarvis.work.policy import WorkModeError, refusal_response, work_mode
 
 router = APIRouter()
 _BUSY = "Approvals are busy, try again."
@@ -85,7 +87,49 @@ def work_state(request: Request) -> dict[str, Any]:
             {"id": i, "until": datetime.fromtimestamp(t, timezone.utc).isoformat()}
             for i, t in gate.waiting_items().items()
         ],
+        "brief": brief.brief_view(),
     }
+
+
+def _not_found() -> HTTPException:
+    return HTTPException(status_code=404, detail="Not found")
+
+
+@router.post("/v1/work/brief")
+async def work_brief_run() -> Any:
+    """Run the brief now (a person clicked); 409 while one is running."""
+    try:
+        if not work_mode():
+            raise _not_found()
+        from openjarvis.core.config import load_config
+
+        result = await asyncio.to_thread(
+            brief.run_brief, load_config(), trigger="click"
+        )
+    except brief.BriefBusy:
+        raise HTTPException(status_code=409, detail="A brief is already running")
+    except WorkModeError as exc:
+        return refusal_response(exc)
+    return result.to_dict()
+
+
+class _Schedule(BaseModel):
+    daily_at: Optional[str]
+
+
+@router.put("/v1/work/brief/schedule")
+def work_brief_schedule(body: _Schedule) -> Any:
+    """Set (``"HH:MM"``, local time) or clear (null) the daily brief time."""
+    try:
+        if not work_mode():
+            raise _not_found()
+        daily_at = brief.parse_daily_at(body.daily_at)
+        brief.update_state(daily_at=daily_at)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from None
+    except WorkModeError as exc:
+        return refusal_response(exc)
+    return {"daily_at": daily_at}
 
 
 @router.get("/v1/work/sources")
@@ -100,8 +144,11 @@ def work_sources() -> dict[str, Any]:
 
 
 def mount(app: Any) -> None:
-    """Work mode only: the status route (after ``/pending``) and a restart sweep."""
+    """Work mode only: the work routes (after ``/pending``), a restart sweep
+    and the daily brief clock, started when the server starts."""
     if not work_mode():
         return
     app.include_router(router)
     runner.sweep_approved()
+    # FastAPI keeps startup handlers on the router (app.add_event_handler is gone).
+    app.router.add_event_handler("startup", brief.start_clock)

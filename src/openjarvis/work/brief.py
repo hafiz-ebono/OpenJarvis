@@ -9,6 +9,7 @@ ours and is kept).
 from __future__ import annotations
 
 import json
+import logging
 import re
 import threading
 from dataclasses import asdict, dataclass, fields
@@ -21,7 +22,9 @@ from openjarvis.recipes import work_status
 from openjarvis.security.file_utils import secure_write_text
 from openjarvis.work.activity import log
 from openjarvis.work.files import _refuse_symlink
-from openjarvis.work.policy import WorkModeError
+from openjarvis.work.policy import WorkModeError, work_mode
+
+logger = logging.getLogger(__name__)
 
 _DAILY_AT = re.compile(r"([01]\d|2[0-3]):[0-5]\d")
 NO_SOURCES = "No sources are on. Turn one on under Sources."
@@ -30,6 +33,10 @@ _DEFAULTS = {"daily_at": None, "last_scheduled_day": None, "last": None}
 # could interleave writes. Add a file lock (fcntl) if that ever happens.
 _state_lock = threading.Lock()  # every write: reload, merge, write
 _run_lock = threading.Lock()  # one brief at a time
+CLOCK_SECONDS = 30.0
+_stop = threading.Event()
+_clock: Optional[threading.Thread] = None
+_clock_lock = threading.Lock()
 
 
 @dataclass(frozen=True)
@@ -197,3 +204,63 @@ def run_brief(
         f"Brief ran: {len(answered)} sources answered, {len(failed)} failed",
     )
     return result
+
+
+def _error_brief(error: str) -> dict:
+    now = _now()
+    return Brief("", [], [], [], "schedule", now, now, error).to_dict()
+
+
+def clock_tick(now: Optional[datetime] = None) -> bool:
+    """Run the scheduled brief if due; True only when it ran.
+
+    Any failure other than ``BriefBusy`` is stored and marks the day, so a
+    failing brief never retries every tick. Never waits for a person.
+    """
+    now = now or datetime.now()
+    today = now.date().isoformat()
+    try:
+        if not work_mode():
+            return False
+        state = load_state()
+    except WorkModeError as exc:  # stored, tick skipped, day not marked
+        last = load_state()["last"]
+        if not last or last["error"] != exc.message:  # no rewrite every tick
+            update_state(last=_error_brief(exc.message))
+        return False
+    if not brief_due(now, state["daily_at"], state["last_scheduled_day"]):
+        return False
+    try:
+        from openjarvis.core.config import load_config
+
+        run_brief(load_config(), trigger="schedule")
+    except BriefBusy:
+        return False  # retried on the next tick
+    except WorkModeError as exc:
+        error = exc.message
+    except Exception as exc:  # never store or log its text
+        error = f"The daily brief did not run ({type(exc).__name__})."
+    else:
+        update_state(last_scheduled_day=today)
+        return True
+    update_state(last=_error_brief(error), last_scheduled_day=today)
+    return False
+
+
+def _clock_loop() -> None:
+    while not _stop.wait(CLOCK_SECONDS):
+        try:
+            clock_tick()
+        except Exception as exc:  # the clock lives on; text never logged
+            logger.warning("Brief clock tick failed (%s)", type(exc).__name__)
+
+
+def start_clock() -> None:
+    """Start the daily brief clock once per process (a daemon thread)."""
+    global _clock
+    with _clock_lock:
+        if _clock is None or not _clock.is_alive():
+            _clock = threading.Thread(
+                target=_clock_loop, name="work-brief-clock", daemon=True
+            )
+            _clock.start()
