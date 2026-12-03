@@ -617,9 +617,11 @@ These run without a click: `file_read` (never on secret files, see below),
 `git_status`, `git_diff`, `git_log`, `retrieval`, `knowledge_search`,
 `memory_search`, `memory_retrieve`, `calculator`, `think`, `calendar_search`,
 `calendar_upcoming`, `get_pending_actions`, `agent_list`, and the 18 Trello
-read tools from the server named `trello`. `memory_store` is free only while
-you are chatting; from unattended runs it needs a click, so text from a mail or
-card cannot save notes while you are away. A tool is free only if it is the
+read tools from the server named `trello`. `memory_store` and the task tools
+`work_task_list`, `work_task_add` and `work_task_update` are free only while
+you are chatting; from unattended runs (scheduled runs, channel replies, other
+agents) each call needs a click, so text from a mail or card cannot save notes
+or change your tasks while you are away. A tool is free only if it is the
 real tool of that name, not just a name match.
 
 Secrets are not freely readable. The config file, the env file, keys, tokens,
@@ -636,6 +638,47 @@ once and only while the item is still waiting. Typed `yes <id>` replies are
 ignored in work mode. If two MCP servers offer a tool with the same name,
 `jarvis serve` stops at start with a message; add `exclude_tools` to one of
 them.
+
+### Work page
+
+The web app has a **Work** entry in the sidebar (shown only with work mode on;
+`/work` says "Work mode is off." otherwise). The page shows, top to bottom:
+
+- **Waiting approvals**: each waiting item with the exact content you would
+  approve, and Approve and Reject buttons. These are the same `w-` items as
+  under the bell.
+- **Projects**: done and total tasks per project.
+- **Tasks**: a board with four columns, To do (`pending`), In progress (`active`),
+  Waiting (`waiting`) and Done (`completed`). Add a task with a description, a
+  project and a due date; move it with Start, Waiting and Done.
+- **Activity**: the newest 50 changes, with who made them (you, the assistant
+  or the system): task changes, approvals, and the outcome of approved calls.
+- **Sources**: the health of each source, from `GET /v1/work/sources`; with
+  none reported it says so.
+
+The page refreshes every 5 seconds while the browser tab is visible.
+
+Tasks are ordinary upstream tasks of one managed agent named "Work Assistant",
+found or created on first use. The page uses the existing
+`/v1/managed-agents/<id>/tasks` routes; there is no separate task store. In
+chat the assistant can list, add and change the same tasks with
+`work_task_list`, `work_task_add` and `work_task_update`. These are free only
+while you are chatting; in scheduled, channel and other unattended runs each
+call waits for a click (see "What waits for a click"). With work mode off they
+refuse and touch nothing. Tasks linked to Trello cards are not part of this,
+and the page has no "Ask the assistant" button yet.
+
+**Chat cards.** While a chat is streaming, the approvals the assistant is
+waiting on appear as cards under the reply, with the same exact content and
+Approve and Reject. A card appears only for an item the gate is waiting on (up
+to 5 minutes); an item that is only queued shows on the Work page and under the
+bell, not in chat. A decided card keeps showing its result.
+
+**Activity file.** Task changes, approvals and outcomes are written to
+`work_activity.db` in the config folder (`OPENJARVIS_HOME`, default
+`~/.openjarvis`), owner-only. It holds short lines (for example "Asked to run:
+`file_write` (w-...)"), not tool arguments. A failing write to it only logs a
+warning and never stops the action.
 
 ### Replies
 
@@ -678,8 +721,12 @@ approve.
   streaming at once (for example in two tabs) each show the other's waiting
   cards. Approving from either place is safe: the second click reads
   "Already approved".
-- The Work page and approval cards inside chat are not built yet; for now,
-  approve from the bell. A proactive agent action does not run by itself after
+- The bell counts waiting items every 10 seconds, so it can lag behind the
+  Work page, which refreshes every 5 seconds.
+- Archiving the "Work Assistant" agent hides its old tasks: the next use finds
+  or creates another agent. Two processes starting at the same moment can
+  briefly create two agents; the oldest non-archived one is used.
+- A proactive agent action does not run by itself after
   you approve its item: an agent must then call `execute_pending_actions` with
   its id, and that call needs its own click. Proactive notifications sent with
   `channel_send` need one click each.

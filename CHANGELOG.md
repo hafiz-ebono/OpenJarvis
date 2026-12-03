@@ -19,6 +19,16 @@ the browser in with a one-time link, so the access key is never in a URL. In
 work mode the update check is off. See the Quick start in
 `docs/work-assistant.md`.
 
+**Work page** — with work mode on, the web app has a Work page: waiting
+approvals with their exact content, project progress, a task board (to do,
+in progress, waiting, done), recent activity and source health. Chat shows the
+approvals the assistant is waiting on as cards, and the bell counts them. The
+assistant can list, add and change the same tasks with `work_task_list`,
+`work_task_add` and `work_task_update`, which are free only while you are
+chatting and need a click in unattended runs. Activity is kept in
+`work_activity.db`. New route: `GET /v1/work/state`. See `docs/work-assistant.md`
+section 13 ("Work page"); hooks are listed in `docs/work-hooks.md`.
+
 **Work mode** — with `[work] enabled = true`, model requests are limited to
 Claude or a model on this machine: nothing is substituted for an unavailable
 engine, non-Claude cloud models and remote "local" engines are refused,

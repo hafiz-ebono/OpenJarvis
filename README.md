@@ -139,7 +139,8 @@ then `uv run jarvis work setup`, `uv run jarvis work doctor` and
 flow, scheduling, known gaps and security notes are in
 [docs/work-assistant.md](docs/work-assistant.md). Work mode
 (`[work] enabled = true`) limits model requests to Claude or this machine. It
-covers model requests only, with exceptions listed under "Limitations" in
+also adds a Work page (waiting approvals, tasks, activity) and approval cards in
+chat. Work mode covers model requests only, with exceptions listed under "Limitations" in
 section 13 of that guide, and actions such as web search are not gated.
 
 ## Community
