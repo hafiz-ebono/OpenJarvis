@@ -116,3 +116,11 @@ def add_engine():
         return created
 
     return add
+
+
+@pytest.fixture(autouse=True)
+def _no_brief_clock(monkeypatch):
+    """Tests never start the real daily brief clock (clock tests tick directly)."""
+    monkeypatch.setattr(
+        "openjarvis.work.brief.start_clock", lambda *a, **k: None, raising=False
+    )
