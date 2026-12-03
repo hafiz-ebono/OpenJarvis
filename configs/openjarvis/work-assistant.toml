@@ -1,6 +1,7 @@
 # OpenJarvis work-assistant base template. Contains NO secrets:
 # ANTHROPIC_API_KEY lives in ~/.openjarvis/env, never in this file.
-# `jarvis work setup` writes these keys. See docs/work-assistant.md for how to merge these keys into ~/.openjarvis/config.toml.
+# `uv run jarvis work setup` writes these keys for you; see
+# docs/work-assistant.md to merge them into ~/.openjarvis/config.toml by hand.
 
 # Work mode: content may go only to Claude or a model on this machine.
 [work]
@@ -35,8 +36,8 @@ tools = "git_status,git_diff,git_log,retrieval"
 
 [tools.mcp]
 enabled = true
-# Trello (read-only). Credentials are NOT here: TRELLO_API_KEY / TRELLO_TOKEN are
-# inherited from the shell environment `jarvis` is launched from (see docs).
+# Trello (read-only). Credentials are NOT here: TRELLO_API_KEY / TRELLO_TOKEN
+# come from ~/.openjarvis/env (written by setup); a shell value wins.
 servers = '''[
   {
     "name": "trello",

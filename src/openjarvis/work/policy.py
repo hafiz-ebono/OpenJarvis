@@ -170,8 +170,8 @@ def prepare_server(config: Any) -> None:
     except (OSError, ValueError, KeyError, TypeError):
         pass
     raise WorkModeError(
-        "Work mode: set OPENJARVIS_API_KEY in ~/.openjarvis/env before starting "
-        "the server."
+        "Work mode: no access key (OPENJARVIS_API_KEY) in the env file. "
+        "Run: uv run jarvis work setup"
     )
 
 

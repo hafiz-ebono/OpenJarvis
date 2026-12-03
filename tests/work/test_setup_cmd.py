@@ -387,3 +387,71 @@ def test_unreadable_env_stops_cleanly(fake_home, caplog):
     assert not get_config_path().exists()
     assert not (fake_home / "work-sources.toml").exists()
     _clean(result, caplog)
+
+
+def test_invalid_sources_file_is_rewritten(fake_home, caplog):
+    fake_home.mkdir(mode=0o700)
+    (fake_home / "work-sources.toml").write_text('mail = "maybe"\n')
+    result = _run([], f"{SENTINEL}\n{ALL_OFF}")
+    assert result.exit_code == 0, result.output
+    assert "work-sources.toml is not valid" in result.output
+    assert read_sources()["mail"] == "off"
+    _clean(result, caplog)
+
+
+def test_loose_config_tightened_without_changes(fake_home, caplog):
+    assert _run([], f"{SENTINEL}\n{ALL_OFF}").exit_code == 0
+    os.chmod(get_config_path(), 0o644)
+    result = _run([], f"\n{ALL_OFF}")
+    assert result.exit_code == 0, result.output
+    assert "Config already up to date" in result.output
+    assert "readable by others" in result.output
+    assert _mode(get_config_path()) == 0o600
+    _clean(result, caplog)
+
+
+def test_first_run_drive_without_client_id_is_off(fake_home, caplog):
+    fake = FakeTesters()
+    result = _run([], f"{SENTINEL}\nn\nn\ny\n\nn\nn\nn\n", fake)
+    assert result.exit_code == 0, result.output
+    assert "No Google client ID given, so Google Drive stays off." in result.output
+    assert "FAIL gdrive" not in result.output
+    assert read_sources()["gdrive"] == "off"
+    assert not [c for c in fake.calls if c[0] == "gdrive"]
+    _clean(result, caplog)
+
+
+def test_decline_when_work_mode_already_on(fake_home, caplog):
+    fake_home.mkdir(mode=0o700)
+    get_config_path().write_text('[work]\nenabled = true\n[engine]\ndefault = "x"\n')
+    result = _run([], f"{SENTINEL}\n{ALL_OFF}n\n")
+    assert result.exit_code == 0, result.output
+    assert "Config left unchanged." in result.output
+    assert "work mode is not on" not in result.output
+    _clean(result, caplog)
+
+
+def test_unusable_mcp_servers_stops_before_questions(fake_home, caplog):
+    fake_home.mkdir(mode=0o700)
+    path = get_config_path()
+    path.write_text('[tools.mcp]\nservers = "servers.json"\n')
+    before = path.read_bytes()
+    result = _run([], f"{SENTINEL}\n{ALL_OFF}")
+    assert result.exit_code == 1
+    assert "not an inline JSON list" in result.output
+    assert "Claude API key" not in result.output
+    assert path.read_bytes() == before
+    assert not env_path().exists()
+    _clean(result, caplog)
+
+
+def test_symlinked_sources_file_stops(fake_home, tmp_path, caplog):
+    fake_home.mkdir(mode=0o700)
+    real = tmp_path / "real.toml"
+    real.write_text("")
+    (fake_home / "work-sources.toml").symlink_to(real)
+    result = _run([], f"{SENTINEL}\n{ALL_OFF}")
+    assert result.exit_code == 1
+    assert "symbolic link" in result.output
+    assert not env_path().exists()
+    _clean(result, caplog)

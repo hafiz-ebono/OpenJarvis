@@ -13,8 +13,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 **Simple work setup** — `scripts/work_assistant/install.sh` prepares a clone
 (Python, Rust, web app, Node and npm checks). `jarvis work setup` asks a few
 questions and writes the env file and config owner-only, with backups.
-`jarvis work doctor` reports what is unsafe or missing without changing
-anything or printing secrets. `jarvis work start` runs the web app and signs
+`jarvis work doctor` reports what is unsafe or missing without printing
+secrets; it reports only (loading the config makes its folder owner-only). `jarvis work start` runs the web app and signs
 the browser in with a one-time link, so the access key is never in a URL. In
 work mode the update check is off. See the Quick start in
 `docs/work-assistant.md`.

@@ -25,10 +25,14 @@ Run these from a fresh clone. Every command is `uv run jarvis ...`.
    the env file and the config, both owner-only, and keeps a dated backup of
    a config it changes. Running it again changes nothing that is already right.
    Turning Trello off removes its server entry; the Trello keys stay in the
-   env file.
+   env file. For now only the Trello switch takes effect: mail, Google Drive
+   and Claude chat history stay usable while their saved credentials or
+   files exist (remove them to stop), and the folders and repos you list are
+   only recorded for a later stage, which makes every switch real.
 3. **Check.** `uv run jarvis work doctor` prints PASS, WARN or FAIL per check
-   and ends with "Safe to use." or the list of what is not safe yet. It only
-   reports: it fixes nothing and never prints a secret. `--live` also makes one
+   and ends with "Safe to use." or the list of what is not safe yet. It
+   reports only (loading the config makes its folder owner-only) and never
+   prints a secret. `--live` also makes one
    tiny Claude call and tests the sources. Exit code 0 means no FAIL.
 4. **Start.** `uv run jarvis work start` runs the web app on this machine and
    opens your browser, signed in. The access key never appears in a link,
@@ -40,13 +44,18 @@ Run these from a fresh clone. Every command is `uv run jarvis ...`.
    doctor would FAIL.
 
 What setup writes: `~/.openjarvis/env` (Claude key, access key, any Trello
-keys) and the config file (work mode on, local speech, no analytics, no
-automatic update check, plus the settings for the sources you chose).
+keys); the config file (work mode on, local speech, no analytics, no
+automatic update check, plus the settings for the sources you chose);
+`~/.openjarvis/work-sources.toml` (your source choices); and, through the
+mail and Google sign-ins, their credential files under
+`~/.openjarvis/connectors/`. All are owner-only.
 
 Two things to know:
 
 - **Mail on means addresses reach Anthropic unredacted.** Setup says so when
-  you turn it on and turns the PII scanner off for that reason.
+  you turn it on and turns the PII scanner off for that reason. Turning mail
+  off later does not turn it back on: set `[security] pii_scanner = true` in
+  the config yourself.
 - **Channel replies are not set up by `setup`.** To let the assistant answer a
   chat sender, edit `[work] reply_senders` in the config by hand (see
   "Replies" in section 13).

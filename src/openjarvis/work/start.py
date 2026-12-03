@@ -138,7 +138,7 @@ def run_start(
     except OSError:
         click.echo(
             f"Port {port} is in use. Stop the other server or run: "
-            f"jarvis work start --port {port + 1}"
+            f"uv run jarvis work start --port {port + 1}"
         )
         return 1
 

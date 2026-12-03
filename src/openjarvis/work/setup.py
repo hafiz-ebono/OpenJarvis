@@ -30,6 +30,7 @@ from openjarvis.work.files import (
     write_env,
 )
 from openjarvis.work.free_list import TRELLO_SERVER
+from openjarvis.work.policy import WorkModeError
 
 UNREDACTED = "Mail on: work content including addresses goes to Anthropic unredacted"
 NEXT = "Next: uv run jarvis work doctor, then uv run jarvis work start"
@@ -74,7 +75,10 @@ def run_setup(
     secure_existing(env_file)
     target = config_target()
     click.echo(f"Config file: {target}")
-    plan_config(target, WORK_SETTINGS)  # bad TOML / [work] / symlink: stops here
+    secure_existing(target)  # a loose config is made owner-only (with a line)
+    # Bad TOML / [work] / symlink / a [tools.mcp] servers we cannot edit: stop
+    # here, before any question or write.
+    remove_mcp_server(plan_config(target, WORK_SETTINGS)[0], TRELLO_SERVER)
     try:
         saved = read_env(env_file)
     except FileNotFoundError:
@@ -83,7 +87,16 @@ def run_setup(
         raise click.ClickException(
             f"Cannot read {env_file}; fix its permissions and run setup again."
         ) from exc
-    prev = src.read_sources()
+    try:
+        prev = src.read_sources()
+    except WorkModeError:  # setup is the fix: start from no previous choices
+        if src.sources_path().is_symlink():
+            raise  # write_sources would refuse it too, after the other writes
+        click.echo(
+            "work-sources.toml is not valid; earlier source choices are ignored "
+            "and the file is rewritten."
+        )
+        prev = {}
     env: dict[str, str] = {}
 
     # (1) Claude key.
@@ -140,14 +153,17 @@ def run_setup(
         tests.append(lambda: _result(testers.trello(key, token)))
 
     gdrive = use("Google Drive", on("gdrive"))
-    choices["gdrive"] = "read" if gdrive else "off"
     if gdrive:
         client_id = _visible("Google client ID", existing=on("gdrive"))
         if client_id:
             client_secret = _secret("Google client secret", False)
             tests.append(lambda: _result(testers.gdrive(client_id, client_secret)))
-        else:
+        elif on("gdrive"):
             tests.append(lambda: _result(src.status("gdrive", choices)))
+        else:
+            click.echo("No Google client ID given, so Google Drive stays off.")
+            gdrive = False
+    choices["gdrive"] = "read" if gdrive else "off"
 
     for name, label, git in (
         ("folders", "folders", False),
@@ -194,7 +210,9 @@ def run_setup(
         if not yes and not click.confirm(
             "Apply these changes? A backup is kept.", default=False
         ):
-            click.echo("Config left unchanged; work mode is not on.")
+            turning_on = any(c.key == "work.enabled" for c in changes)
+            tail = "; work mode is not on." if turning_on else "."
+            click.echo(f"Config left unchanged{tail}")
             return 0
 
     # (5) Write: env first, then config.
