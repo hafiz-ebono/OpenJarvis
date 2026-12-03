@@ -1,5 +1,5 @@
 import { renderToStaticMarkup } from 'react-dom/server';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import inputAreaSrc from '../components/Chat/InputArea.tsx?raw';
 
 const nav = vi.hoisted(() => ({ state: undefined as unknown, navigate: vi.fn() }));
@@ -63,6 +63,17 @@ describe('BriefPanel', () => {
   });
 });
 
+describe('schedule input', () => {
+  it('shows the saved time, saves via Save, Off is labelled', () => {
+    const out = panel({ daily_at: '08:30' });
+    expect(out).toContain('value="08:30"');
+    expect(out).toMatch(/<button[^>]*disabled[^>]*>Save/);
+    expect(out).toContain('aria-label="Turn daily brief off"');
+    expect(panel({ daily_at: null })).toContain('value=""');
+    expect(out).not.toMatch(/<input[^>]*onChange/);
+  });
+});
+
 describe('Ask', () => {
   it('builds the draft', () => {
     expect(askDraft(task('2026-12-01'))).toBe('Check this follow-up: Send plan (task t1, due 2026-12-01)');
@@ -99,15 +110,16 @@ describe('brief api', () => {
   beforeEach(() => {
     vi.resetModules();
     fetchMock.mockReset();
-    globalThis.fetch = fetchMock;
+    vi.stubGlobal('fetch', fetchMock);
     const s = new Map<string, string>();
-    (globalThis as unknown as { localStorage: unknown }).localStorage = {
+    vi.stubGlobal('localStorage', {
       getItem: (k: string) => s.get(k) ?? null,
       setItem: (k: string, v: string) => void s.set(k, v),
       removeItem: (k: string) => void s.delete(k),
-    };
+    });
     localStorage.setItem('openjarvis-settings', JSON.stringify({ apiKey: 'sk-local-123' }));
   });
+  afterEach(() => vi.unstubAllGlobals());
   const load = () => import('./api');
   it('runBrief posts with the bearer header', async () => {
     fetchMock.mockResolvedValue(json(200, last()));

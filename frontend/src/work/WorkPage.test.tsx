@@ -15,7 +15,8 @@ vi.mock('sonner', () => ({ toast: { error: vi.fn() } }));
 import type { WorkApproval, WorkState, WorkTask } from './api';
 import { ApprovalCard, decisionResult } from './ApprovalCard';
 import { pollEveryMs, tabVisible } from './logic';
-import { WorkView, workNavItem, workNotice } from './WorkPage';
+import workPageSrc from './WorkPage.tsx?raw';
+import { askAction, WorkView, workNavItem, workNotice } from './WorkPage';
 
 const state: WorkState = {
   brief: { daily_at: null, running: false, last: null },
@@ -80,6 +81,14 @@ describe('WorkView', () => {
   it('taskActions slot renders per task', () => {
     const out = html({ taskActions: (t) => <i>slot-{t.id}</i> });
     for (const id of ['1', '2', '3']) expect(out).toContain(`slot-${id}`);
+  });
+});
+
+describe('Ask on every card', () => {
+  it('renders one Ask button per task and WorkPage uses it', () => {
+    const out = html({ taskActions: askAction(() => {}) });
+    expect(out.match(/aria-label="Ask: task \d"/g)).toHaveLength(3);
+    expect(workPageSrc).toContain('taskActions={askAction(ask)}');
   });
 });
 

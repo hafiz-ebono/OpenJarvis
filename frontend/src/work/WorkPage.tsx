@@ -188,6 +188,17 @@ export function WorkView(props: {
   );
 }
 
+export const askAction = (ask: (t: WorkTask) => void) => (t: WorkTask) => (
+  <button
+    aria-label={`Ask: ${t.description}`}
+    onClick={() => ask(t)}
+    className="px-2 py-0.5 rounded text-xs cursor-pointer self-start"
+    style={btn}
+  >
+    Ask
+  </button>
+);
+
 const NAV = { path: '/work', icon: Briefcase, label: 'Work' } as const;
 const POLL_MS = 5000;
 
@@ -215,6 +226,7 @@ export function WorkPage() {
   const [sourcesError, setSourcesError] = useState<string>();
 
   const [briefMsg, setBriefMsg] = useState<string>();
+  const [timeKey, setTimeKey] = useState(0);
   const [pending, setPending] = useState(false);
   const ask = useAskAssistant();
   const [visible, setVisible] = useState(tabVisible);
@@ -285,21 +297,13 @@ export function WorkPage() {
         refresh();
       }}
       onDecided={refresh}
-      taskActions={(t) => (
-        <button
-          aria-label={`Ask: ${t.description}`}
-          onClick={() => ask(t)}
-          className="px-2 py-0.5 rounded text-xs cursor-pointer self-start"
-          style={btn}
-        >
-          Ask
-        </button>
-      )}
+      taskActions={askAction(ask)}
     >
       <BriefPanel
         brief={pending ? { ...state.brief, running: true } : state.brief}
         followups={dueFollowups(tasks, localToday())}
         message={briefMsg}
+        resetKey={timeKey}
         onAsk={ask}
         onRun={async () => {
           setPending(true);
@@ -317,7 +321,8 @@ export function WorkPage() {
         onSetTime={async (v) => {
           setBriefMsg(undefined);
           await setBriefTime(v).catch((e) => setBriefMsg(errText(e)));
-          refresh();
+          await refresh();
+          setTimeKey((k) => k + 1);
         }}
       />
     </WorkView>

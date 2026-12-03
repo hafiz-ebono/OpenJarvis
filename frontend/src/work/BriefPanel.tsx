@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import type { WorkState, WorkTask } from './api';
 import type { dueFollowups } from './logic';
 
@@ -8,6 +9,31 @@ const btn = {
   border: '1px solid var(--color-border)',
 };
 
+function TimeField({ saved, onSave }: { saved: string | null; onSave: (v: string) => void }) {
+  const [draft, setDraft] = useState(saved ?? '');
+  return (
+    <>
+      <input
+        type="time"
+        aria-label="Daily brief time"
+        value={draft}
+        onChange={(e) => setDraft(e.target.value)}
+        onBlur={() => draft && draft !== (saved ?? '') && onSave(draft)}
+        className="px-2 py-1 text-sm rounded-lg"
+        style={btn}
+      />
+      <button
+        disabled={!draft || draft === (saved ?? '')}
+        onClick={() => onSave(draft)}
+        className="px-2 py-1 rounded-lg text-xs cursor-pointer"
+        style={btn}
+      >
+        Save
+      </button>
+    </>
+  );
+}
+
 export function BriefPanel(props: {
   brief: WorkState['brief'];
   followups: ReturnType<typeof dueFollowups>;
@@ -15,11 +41,12 @@ export function BriefPanel(props: {
   onSetTime: (v: string | null) => void;
   onAsk: (t: WorkTask) => void;
   message?: string;
+  resetKey?: number;
 }) {
   const { brief, followups } = props;
   const last = brief.last;
   return (
-    <section className="mb-6">
+    <section className="mb-6" aria-busy={brief.running}>
       <h2 className="text-sm font-semibold mb-2" style={{ color: 'var(--color-text)' }}>
         Brief
       </h2>
@@ -34,20 +61,13 @@ export function BriefPanel(props: {
         </button>
         <label>
           Daily at{' '}
-          <input
-            type="time"
-            aria-label="Daily brief time"
-            defaultValue={brief.daily_at ?? ''}
-            onChange={(e) => e.target.value && props.onSetTime(e.target.value)}
-            className="px-2 py-1 text-sm rounded-lg"
-            style={btn}
-          />
+          <TimeField key={`${brief.daily_at ?? ''}-${props.resetKey ?? 0}`} saved={brief.daily_at} onSave={props.onSetTime} />
         </label>
-        <button onClick={() => props.onSetTime(null)} className="px-2 py-1 rounded-lg text-xs cursor-pointer" style={btn}>
+        <button aria-label="Turn daily brief off" onClick={() => props.onSetTime(null)} className="px-2 py-1 rounded-lg text-xs cursor-pointer" style={btn}>
           Off
         </button>
       </div>
-      {props.message && <p className="text-sm mb-2" style={muted}>{props.message}</p>}
+      {props.message && <p aria-live="polite" className="text-sm mb-2" style={muted}>{props.message}</p>}
       {brief.error && <p className="text-sm mb-2" style={muted}>{brief.error}</p>}
       {last ? (
         <div className="text-sm flex flex-col gap-1" style={{ color: 'var(--color-text-secondary)' }}>
@@ -55,8 +75,8 @@ export function BriefPanel(props: {
             {last.error || last.text}
           </pre>
           <div>Sources answered: {last.answered.join(', ') || 'none'}</div>
-          {last.failed.map((f) => (
-            <div key={f}>{f}</div>
+          {last.failed.map((f, i) => (
+            <div key={i}>{f}</div>
           ))}
           {last.off.length > 0 && <div>Off: {last.off.join(', ')}</div>}
         </div>
