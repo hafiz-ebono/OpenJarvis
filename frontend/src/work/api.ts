@@ -13,7 +13,18 @@ export type WorkTask = {
   created_at: number;
 };
 export type WorkApproval = Omit<PendingApproval, 'tier'> & { tier: string };
+export type Brief = {
+  text: string;
+  answered: string[];
+  failed: string[];
+  off: string[];
+  trigger: 'click' | 'schedule';
+  started_at: string;
+  finished_at: string;
+  error: string;
+};
 export type WorkState = {
+  brief: { daily_at: string | null; running: boolean; last: Brief | null; error?: string };
   agent_id: string | null;
   wait_seconds: number;
   activity: { id: number; at: string; who: 'user' | 'assistant' | 'system'; kind: string; text: string }[];
@@ -118,3 +129,26 @@ export async function addTask(
 
 export const setTaskStatus = (agentId: string, taskId: string, status: WorkTask['status']) =>
   send(`/v1/managed-agents/${encodeURIComponent(agentId)}/tasks/${encodeURIComponent(taskId)}`, 'PATCH', { status });
+
+async function serverMessage(res: Response): Promise<string> {
+  const body = await res.json().catch(() => ({}));
+  const m = body?.error?.message ?? body?.detail;
+  return typeof m === 'string' ? m : `Failed: ${res.status}`;
+}
+
+export async function runBrief(): Promise<Brief | { busy: true }> {
+  const res = await apiFetch('/v1/work/brief', { method: 'POST' });
+  if (res.status === 409) return { busy: true };
+  if (!res.ok) throw new Error(await serverMessage(res));
+  return res.json();
+}
+
+export async function setBriefTime(dailyAt: string | null): Promise<string | null> {
+  const res = await apiFetch('/v1/work/brief/schedule', {
+    method: 'PUT',
+    headers: JSON_H,
+    body: JSON.stringify({ daily_at: dailyAt }),
+  });
+  if (!res.ok) throw new Error(await serverMessage(res));
+  return (await res.json()).daily_at ?? null;
+}

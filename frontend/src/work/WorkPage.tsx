@@ -7,6 +7,8 @@ import {
   fetchSourceHealth,
   fetchWorkState,
   fetchWorkTasks,
+  runBrief,
+  setBriefTime,
   setTaskStatus,
   WorkSettingError,
   workEnabled,
@@ -16,7 +18,9 @@ import {
   type WorkTask,
 } from './api';
 import { ApprovalCard } from './ApprovalCard';
-import { byStatus, COLUMNS, hhmm, pollEveryMs, projectProgress, tabVisible, workItems } from './logic';
+import { useAskAssistant } from './ask';
+import { BriefPanel } from './BriefPanel';
+import { byStatus, COLUMNS, dueFollowups, hhmm, pollEveryMs, projectProgress, tabVisible, workItems } from './logic';
 
 const TITLES: Record<WorkTask['status'], string> = {
   pending: 'To do',
@@ -196,6 +200,10 @@ export async function workNavItem() {
   return (await workEnabled()) === true ? NAV : null;
 }
 
+const localToday = () => {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+};
 const errText = (e: unknown) => (e instanceof Error ? e.message : 'Something went wrong');
 
 export function WorkPage() {
@@ -206,6 +214,9 @@ export function WorkPage() {
   const [sources, setSources] = useState<SourceHealth[] | null>(null);
   const [sourcesError, setSourcesError] = useState<string>();
 
+  const [briefMsg, setBriefMsg] = useState<string>();
+  const [pending, setPending] = useState(false);
+  const ask = useAskAssistant();
   const [visible, setVisible] = useState(tabVisible);
   const busy = useRef(false);
 
@@ -274,7 +285,42 @@ export function WorkPage() {
         refresh();
       }}
       onDecided={refresh}
-    />
+      taskActions={(t) => (
+        <button
+          aria-label={`Ask: ${t.description}`}
+          onClick={() => ask(t)}
+          className="px-2 py-0.5 rounded text-xs cursor-pointer self-start"
+          style={btn}
+        >
+          Ask
+        </button>
+      )}
+    >
+      <BriefPanel
+        brief={pending ? { ...state.brief, running: true } : state.brief}
+        followups={dueFollowups(tasks, localToday())}
+        message={briefMsg}
+        onAsk={ask}
+        onRun={async () => {
+          setPending(true);
+          setBriefMsg(undefined);
+          try {
+            const r = await runBrief();
+            if ('busy' in r) setBriefMsg('A brief is already running');
+          } catch (e) {
+            setBriefMsg(errText(e));
+          } finally {
+            setPending(false);
+            refresh();
+          }
+        }}
+        onSetTime={async (v) => {
+          setBriefMsg(undefined);
+          await setBriefTime(v).catch((e) => setBriefMsg(errText(e)));
+          refresh();
+        }}
+      />
+    </WorkView>
   );
 }
 

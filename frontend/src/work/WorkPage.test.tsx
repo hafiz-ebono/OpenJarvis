@@ -18,6 +18,7 @@ import { pollEveryMs, tabVisible } from './logic';
 import { WorkView, workNavItem, workNotice } from './WorkPage';
 
 const state: WorkState = {
+  brief: { daily_at: null, running: false, last: null },
   agent_id: 'a1',
   wait_seconds: 300,
   activity: [{ id: 1, at: '2026-12-02T10:00', who: 'assistant', kind: 'task', text: 'drafted reply' }],

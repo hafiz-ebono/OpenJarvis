@@ -48,7 +48,7 @@ describe('ChatApprovalCards', () => {
     expect(renderToStaticMarkup(<ChatCardsView cards={[]} results={{}} onDecided={() => {}} />)).toBe('');
   });
   it('a poll that outlives streaming never brings cards back', async () => {
-    vi.mocked(fetchWorkState).mockResolvedValue({ agent_id: null, wait_seconds: 300, activity: [], waiting: [{ id: 'w-1', until }] });
+    vi.mocked(fetchWorkState).mockResolvedValue({ agent_id: null, brief: { daily_at: null, running: false, last: null }, wait_seconds: 300, activity: [], waiting: [{ id: 'w-1', until }] });
     vi.mocked(fetchPendingApprovals).mockResolvedValue([item as never]);
     expect(await loadCards(() => true)).toEqual([{ item, until }]);
     expect(await loadCards(() => false)).toBeNull();

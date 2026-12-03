@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { byStatus, chatCards, pollEveryMs, projectProgress, workItems } from './logic';
+import { byStatus, chatCards, dueFollowups, pollEveryMs, projectProgress, workItems } from './logic';
 import type { WorkApproval, WorkTask } from './api';
 
 const t = (status: WorkTask['status'], project?: string): WorkTask => ({
@@ -56,5 +56,28 @@ describe('logic', () => {
   });
   it('pollEveryMs is ms otherwise', () => {
     expect(pollEveryMs({ enabled: true, active: true, ms: 5 })).toBe(5);
+  });
+});
+
+describe('dueFollowups', () => {
+  const t = (id: string, status: WorkTask['status'], due?: string): WorkTask => ({
+    id, agent_id: 'a', description: id, status, progress: due === undefined ? {} : { due }, created_at: 1,
+  });
+  it('lists due and overdue, oldest first, skipping the rest', () => {
+    const out = dueFollowups(
+      [
+        t('today', 'active', '2026-12-02'),
+        t('y1', 'pending', '2026-12-01'),
+        t('tomorrow', 'pending', '2026-12-03'),
+        t('done', 'completed', '2026-12-01'),
+        t('soon', 'pending', 'soon'),
+        t('none', 'pending'),
+        t('y2', 'pending', '2026-12-01T09:00'),
+      ],
+      '2026-12-02',
+    );
+    expect(out.map((f) => f.task.id)).toEqual(['y1', 'y2', 'today']);
+    expect(out.map((f) => f.overdue)).toEqual([true, true, false]);
+    expect(out[1].due).toBe('2026-12-01');
   });
 });

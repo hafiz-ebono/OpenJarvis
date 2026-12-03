@@ -211,7 +211,7 @@ off none of these hooks act.
 |---|---|---|---|
 | `connectors/sync_engine.py` | `SyncEngine.sync`, after `connector_id` is read | `work.sources.sync_allowed` (raises `SourceOffError` before any checkpoint write; an invalid sources file raises `WorkModeError`) | `test_source_modes.py::test_sync_refused_when_off`, `test_source_modes.py::test_unmapped_connectors_refused_in_work_mode`, `test_source_modes.py::test_invalid_file_stops_sync`, `test_source_modes.py::test_unreadable_work_setting_stops_sync` (off: `test_source_modes.py::test_unmapped_connectors_sync_when_work_off`) |
 | `tools/digest_collect.py` | `DigestCollectTool.execute`, first lines of the source loop | `work.sources.source_enabled` (an off source, or a connector that is no work source, is skipped with `Connector '<id>' is off`) | `test_source_modes.py::test_digest_collect_skips_off_source`, `test_source_modes.py::test_digest_collect_skips_unmapped_in_work_mode` (off: `test_source_modes.py::test_digest_collect_work_off_unchanged`) |
-| `tools/work_assistant_tools.py` | `build_work_tools`, work mode and interactive only | `work.sources.proposes("trello")` before loading the Trello writes, and `proposes("mail")` before adding `save_mail_draft` (a source on `read` gets no write tools) | `test_source_switch.py::test_terminal_tools_follow_modes` (off: `test_source_switch.py::test_terminal_tools_work_off_unchanged`) |
+| `tools/work_assistant_tools.py` | `build_work_tools` | `work.sources.trello_off()` drops the Trello server entry (even one left in the config by hand); in work mode and interactive only, `proposes("trello")` before loading the Trello writes and `proposes("mail")` before adding `save_mail_draft` (a source on `read` gets no write tools). The gate (`work/gate.py`, ours) also refuses every `mcp:trello:*` tool while Trello is off, without queueing it | `test_source_switch.py::test_terminal_tools_follow_modes`, `test_source_drift.py::test_terminal_has_no_trello_tools_when_off`, `test_source_drift.py::test_trello_off_refused_at_gate` (off: `test_source_switch.py::test_terminal_tools_work_off_unchanged`, `test_source_drift.py::test_trello_tools_run_with_work_off`) |
 | `security/file_policy.py` | `is_sensitive_file` (existing `is_work_secret` hook) | `is_work_secret` also refuses the Claude sessions folder (`~/.claude/projects`) while `claude_sessions` is off | `test_source_switch.py::test_off_sessions_not_readable` (off: `test_source_switch.py::test_sessions_readable_with_work_off`) |
 | `tools/knowledge_search.py` | `KnowledgeSearchTool.execute`, after retrieval | `work.sources.searchable` (work mode: only results from sources that are on, plus `upload`) | `test_source_drift.py::test_search_skips_off_and_other_sources` (off: `test_source_drift.py::test_search_unchanged_with_work_off`) |
 
@@ -251,6 +251,14 @@ work mode off.
 | `frontend/src/App.tsx` (repository path) | routes | `<Route path="work" element={<WorkPage />} />` (the page shows "Work mode is off." with work mode off) | `frontend/src/work/WorkPage.test.tsx::hooks present` |
 | `frontend/src/components/Sidebar/Sidebar.tsx` (repository path) | `Sidebar` | `useWorkNav()` appends the Work entry to `navItems`; it returns null (entry hidden) unless work mode is on | `frontend/src/work/WorkPage.test.tsx::hooks present` |
 | `frontend/src/components/Chat/ChatArea.tsx` (repository path) | `ChatArea`, after the streaming dots | `<ChatApprovalCards />` from `frontend/src/work/ChatApprovalCards.tsx`; it renders nothing and never polls unless work mode is on and the current chat is streaming, then shows only the items the gate is waiting on | `frontend/src/work/ChatApprovalCards.test.tsx::ChatArea hook present` (off: `chat cards render nothing when work is off`) |
+
+## Daily help
+
+Ask on the Work page opens chat with a prefilled draft; nothing is sent until the user presses Send.
+
+| File | Function | What it calls | Covering test |
+|---|---|---|---|
+| `frontend/src/components/Chat/InputArea.tsx` (repository path) | `InputArea` | `useWorkDraft(setInput);` from `frontend/src/work/useWorkDraft.ts`; fills the chat input from a `workDraft` string in navigation state (set only by Ask on the Work page), then clears it; does nothing without one. The user still presses Send | `tests/work/test_frontend_hooks.py::test_input_area_calls_work_draft`, `frontend/src/work/brief.test.tsx::useWorkDraft` (nothing without a draft: `ignores`) |
 
 ## Updating from upstream
 

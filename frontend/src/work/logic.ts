@@ -42,3 +42,15 @@ export const tabVisible = () => typeof document === 'undefined' || document.visi
 
 export const hhmm = (iso: string) =>
   new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
+
+// Tasks not done whose due date (first 10 chars, YYYY-MM-DD) is on or before
+// today (local), oldest first. Anything else is skipped.
+export function dueFollowups(tasks: WorkTask[], today: string) {
+  return tasks
+    .flatMap((task) => {
+      const due = typeof task.progress?.due === 'string' ? task.progress.due.slice(0, 10) : '';
+      const ok = /^\d{4}-\d{2}-\d{2}$/.test(due) && due <= today && task.status !== 'completed';
+      return ok ? [{ task, due, overdue: due < today }] : [];
+    })
+    .sort((a, b) => (a.due < b.due ? -1 : a.due > b.due ? 1 : 0));
+}
