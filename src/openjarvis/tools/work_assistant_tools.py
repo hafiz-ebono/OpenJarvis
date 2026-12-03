@@ -7,9 +7,10 @@
   dropped with a warning; exposing another server's tools means adding them to
   the allowlist deliberately.
 * In interactive mode with work mode on, a small allow-list of raw Trello
-  writes, discovered by a second loader call that reuses the trello server
-  entry with include/exclude swapped, plus ``save_mail_draft`` when that tool
-  is registered, and the work task tools (free while a person chats). Each
+  writes when Trello is set to ``propose``, discovered by a second loader call
+  that reuses the trello server entry with include/exclude swapped, plus
+  ``save_mail_draft`` when mail is set to ``propose`` and that tool is
+  registered, and the work task tools (free while a person chats). Each
   other write call waits in the work approval gate
   (``openjarvis.work.gate``) for a click in the browser. Work mode off, or a
   non-interactive run (daily status), never loads writes.
@@ -88,11 +89,13 @@ def _allowed_reads(tools: list[BaseTool]) -> list[BaseTool]:
     counts = Counter(t.spec.name for t in tools)
     dupes = {n for n, c in counts.items() if c > 1}
     dropped = (set(counts) - TRELLO_READ_TOOLS) | dupes
-    if dropped:
+    # Gated writes are listed for a propose source and loaded by their own call.
+    noisy = dropped - (set(GATED_TRELLO_WRITES) - dupes)
+    if noisy:
         logger.warning(
             "work assistant: dropped MCP tools (not on the read allowlist, or "
             "served more than once): %s",
-            ", ".join(ascii(n) for n in sorted(dropped)),
+            ", ".join(ascii(n) for n in sorted(noisy)),
         )
     return [t for t in tools if t.spec.name not in dropped]
 

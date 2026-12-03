@@ -501,9 +501,9 @@ def purge_off_sources(
         if removed:
             conn.execute("INSERT INTO knowledge_fts(knowledge_fts) VALUES('optimize')")
             conn.commit()
-            # ponytail: a reader holding the WAL (a running server) can leave
-            # frames until its next checkpoint; the next purge retries.
-            conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        # Every time: a reader holding the WAL (a running server) makes this a
+        # no-op, leaving old frames; the next switch, setup or start retries.
+        conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
     finally:
         if own:
             store.close()

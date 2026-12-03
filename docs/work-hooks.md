@@ -202,8 +202,10 @@ exists only when work mode is on and `start` launched the server.
 
 Each work source is `off`, `read` or `propose` in `work-sources.toml`. Mail,
 Drive and Claude sessions connectors are refused while their source is off;
-other connectors are refused in work mode. With work mode off neither hook
-acts.
+other connectors are refused in work mode. Trello writes and
+`save_mail_draft` are offered only for a source set to `propose`, and the
+Claude sessions folder is unreadable while that source is off. With work mode
+off none of these hooks act.
 
 | File | Function | What it calls | Covering test |
 |---|---|---|---|
