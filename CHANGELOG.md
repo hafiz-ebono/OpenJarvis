@@ -10,6 +10,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+**Work sources** — each work source (mail, Trello, Google Drive, Claude chat
+history) is `off`, `read` or `propose`, and in work mode only the chosen
+sources are synced or digested (other connectors are refused). Switching a
+source off removes its indexed content; past chats, traces and digests that
+quoted it are not purged. Google sign-in asks read-only scopes in work mode and
+doctor warns about a broad or unrecorded token (reconnect to fix); the Gmail
+channel is refused. `jarvis work sources` shows source health. Fixed (all
+modes): Google Drive sync uses modified time and stops at the last sync;
+claude-mem observer sessions are skipped. See `docs/work-assistant.md` and
+`docs/work-hooks.md`.
+
 **Simple work setup** — `scripts/work_assistant/install.sh` prepares a clone
 (Python, Rust, web app, Node and npm checks). `jarvis work setup` asks a few
 questions and writes the env file and config owner-only, with backups.

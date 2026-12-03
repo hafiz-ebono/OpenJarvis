@@ -141,7 +141,9 @@ flow, scheduling, known gaps and security notes are in
 (`[work] enabled = true`) limits model requests to Claude or this machine. It
 also adds a Work page (waiting approvals, tasks, activity) and approval cards in
 chat. Work mode covers model requests only, with exceptions listed under "Limitations" in
-section 13 of that guide, and actions such as web search are not gated.
+section 13 of that guide, and actions such as web search are not gated. Each
+source (mail, Trello, Drive, Claude chat history) can be switched `off`, `read`
+or `propose` with `uv run jarvis work sources`.
 
 ## Community
 

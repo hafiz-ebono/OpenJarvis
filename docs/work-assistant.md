@@ -25,10 +25,7 @@ Run these from a fresh clone. Every command is `uv run jarvis ...`.
    the env file and the config, both owner-only, and keeps a dated backup of
    a config it changes. Running it again changes nothing that is already right.
    Turning Trello off removes its server entry; the Trello keys stay in the
-   env file. For now only the Trello switch takes effect: mail, Google Drive
-   and Claude chat history stay usable while their saved credentials or
-   files exist (remove them to stop), and the folders and repos you list are
-   only recorded for a later stage, which makes every switch real.
+   env file. See "Sources" below for what each switch does.
 3. **Check.** `uv run jarvis work doctor` prints PASS, WARN or FAIL per check
    and ends with "Safe to use." or the list of what is not safe yet. It
    reports only (loading the config makes its folder owner-only) and never
@@ -49,6 +46,32 @@ automatic update check, plus the settings for the sources you chose);
 `~/.openjarvis/work-sources.toml` (your source choices); and, through the
 mail and Google sign-ins, their credential files under
 `~/.openjarvis/connectors/`. All are owner-only.
+
+Sources. Setup records each source as `off`, `read` or `propose` in
+`~/.openjarvis/work-sources.toml`; in work mode only the sources you chose are
+used, and every switch takes effect.
+
+- `off`: not synced, not digested, not searched, and no tools offered. The
+  Claude chat history folder is also unreadable through `file_read`.
+- `read`: synced and searched; read tools are offered.
+- `propose`: as `read`, plus the write tools (Trello comments, moves and new
+  cards; `save_mail_draft`). Each call still waits for your click. Only mail
+  and Trello can be set to `propose`.
+- Folders and git repos are lists, not modes.
+- Mail covers the IMAP, Gmail and Outlook connectors.
+- Show or change them with `uv run jarvis work sources [NAME MODE]`; with no
+  arguments it prints the health of each source. Restart `jarvis work start`
+  after a change so the tools are rebuilt.
+- Switching a source off removes its indexed content at the next switch, setup
+  or start. If a server is holding the index, the content is cleared the next
+  time one starts, and doctor says when some remains.
+- Past chats, traces and digests that quoted a source are not purged.
+- Google asks for read-only access in work mode. A Google sign-in made before
+  this version has wider access: reconnect with `uv run jarvis work setup`.
+  Doctor warns until you do.
+- The Gmail channel is refused in work mode.
+- Claude chat history skips claude-mem observer sessions.
+- `[tools] enabled` in the config blocks switching modes; remove it first.
 
 Two things to know:
 
@@ -593,6 +616,35 @@ To check:
   under `OPENJARVIS_HOME`). Paste the same value into the **API key** field on
   the web app's Settings page.
 
+### Sources
+
+Each source (mail, Trello, Google Drive, Claude chat history) is `off`, `read`
+or `propose` in `~/.openjarvis/work-sources.toml`; folders and git repos are
+lists. In work mode only these sources are synced into the knowledge index or
+collected for digests, and other connectors are refused. The Apple Calendar
+read tools (`calendar_search`, `calendar_upcoming`) stay free reads of the local
+calendar.
+
+- `off` removes the source from sync, search, digests and the tool list.
+  `read` syncs and searches it. `propose` also offers its write tools, held for
+  a click; only mail and Trello can be `propose`.
+- Change a mode with `uv run jarvis work sources NAME MODE`, or print each
+  source's health with no arguments. Restart after a tool change.
+- Switching off removes indexed content at the next switch, setup or start (the
+  index is vacuumed so deleted text does not stay on disk). If a server holds
+  the index, it is cleared at the next start; doctor says when some remains.
+- Not purged: past chats and traces that quoted the source, and digests
+  (`digest.db`).
+- Mail covers the IMAP, Gmail and Outlook connectors.
+- Google consent asks only read-only scopes, and the granted scope is saved
+  with the token. Doctor warns about a token that is broad or has no recorded
+  scope; reconnect with `uv run jarvis work setup` to fix it.
+- The Gmail channel is refused in work mode (it needs permission to send).
+- Claude sessions skips claude-mem observer logs.
+- A `[tools] enabled` list in the config blocks mode switching.
+- Google Drive now uses each file's modified time and stops paging at the
+  first file older than the last sync (an upstream bug fix, on in all modes).
+
 ### What waits for a click
 
 With work mode on, every tool call waits for your click unless it is on the
@@ -725,6 +777,9 @@ approve.
 
 ### Limitations
 
+- Proactive calendar and mail actions are unavailable in work mode.
+- A sync already running when a source is switched off finishes, and its
+  content is purged at the next start.
 - Chat approval cards come from one server-wide waiting list, so two chats
   streaming at once (for example in two tabs) each show the other's waiting
   cards. Approving from either place is safe: the second click reads
