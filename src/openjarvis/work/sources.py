@@ -23,12 +23,25 @@ from openjarvis.core.paths import get_config_dir
 from openjarvis.security.file_utils import secure_write_text
 from openjarvis.work.files import _refuse_symlink, env_path, read_env
 from openjarvis.work.free_list import TRELLO_READ_TOOLS, TRELLO_SERVER
-from openjarvis.work.policy import WorkModeError
+from openjarvis.work.policy import WorkModeError, work_mode
 
 SOURCES = ("mail", "trello", "gdrive", "folders", "repos", "claude_sessions")
 _MODE_SOURCES = ("mail", "trello", "gdrive", "claude_sessions")
-_PATH_SOURCES = ("folders", "repos")
-MODES = ("read", "off")  # stage 4 adds "propose"
+MODES = ("off", "read", "propose")
+PROPOSE_SOURCES = frozenset({"mail", "trello"})
+LIST_SOURCES = frozenset({"folders", "repos"})
+# Upstream connector ids that belong to each source (S4-R6); others are untouched.
+CONNECTORS: dict[str, tuple[str, ...]] = {
+    "mail": ("imap", "gmail", "gmail_imap", "outlook"),
+    "gdrive": ("gdrive",),
+    "claude_sessions": ("claude_sessions",),
+}
+# ``source`` names their documents carry in the knowledge index.
+INDEX_SOURCES: dict[str, tuple[str, ...]] = {
+    "mail": ("imap", "gmail", "outlook"),
+    "gdrive": ("gdrive",),
+    "claude_sessions": ("claude_sessions",),
+}
 
 DEFAULT_HOST = "imap.zoho.in"
 TRELLO_ME_URL = "https://api.trello.com/1/members/me?fields=username"
@@ -55,7 +68,9 @@ def _validate(choices: dict) -> dict:
         if key in _MODE_SOURCES:
             if value not in MODES:
                 raise ValueError(f"{key} must be one of {', '.join(MODES)}")
-        elif key in _PATH_SOURCES:
+            if value == "propose" and key not in PROPOSE_SOURCES:
+                raise ValueError(f"{key} cannot be propose")
+        elif key in LIST_SOURCES:
             if not isinstance(value, list) or not all(
                 isinstance(p, str) for p in value
             ):
@@ -87,6 +102,46 @@ def write_sources(choices: dict) -> None:
     path = sources_path()
     _refuse_symlink(path)
     secure_write_text(path, tomlkit.dumps(_validate(dict(choices))), mode=0o600)
+
+
+class SourceOffError(RuntimeError):
+    """A sync of a source that is off in work mode."""
+
+
+def source_modes(config: Any = None) -> dict[str, str]:
+    """Mode of every source. Work mode off: all ``read`` (S4-R2).
+
+    Work mode on: a missing file or key is ``off``; folders and repos are
+    ``read`` when their list is non-empty (S4-R3); a bad file raises.
+    """
+    if not work_mode(config):
+        return dict.fromkeys(SOURCES, "read")
+    choices = read_sources()
+    return {
+        n: ("read" if choices.get(n) else "off")
+        if n in LIST_SOURCES
+        else choices.get(n, "off")
+        for n in SOURCES
+    }
+
+
+def _source_of(connector_id: str) -> Optional[str]:
+    return next((s for s, ids in CONNECTORS.items() if connector_id in ids), None)
+
+
+def source_enabled(connector_id: str) -> bool:
+    """False only in work mode, for a mapped connector whose source is off."""
+    name = _source_of(connector_id)
+    return name is None or source_modes()[name] != "off"
+
+
+def sync_allowed(connector_id: str) -> None:
+    """Refuse a sync of an off source, before any checkpoint write."""
+    if not source_enabled(connector_id):
+        name = _source_of(connector_id)
+        raise SourceOffError(
+            f"{name} is off in work mode (uv run jarvis work sources {name} read)"
+        )
 
 
 # -- mail ---------------------------------------------------------------------
@@ -271,7 +326,7 @@ def status(name: str, choices: dict, *, live: bool = False) -> SourceResult:
     """Offline: are the credentials or folders there? ``live``: run the test."""
     if name not in SOURCES:
         raise ValueError(f"Unknown source: {name}")
-    if name in _PATH_SOURCES:
+    if name in LIST_SOURCES:
         paths = choices.get(name) or []
         if not paths:
             return SourceResult(name, True, "Off.")
@@ -292,9 +347,14 @@ def status(name: str, choices: dict, *, live: bool = False) -> SourceResult:
 
 
 __all__ = [
+    "CONNECTORS",
     "DEFAULT_HOST",
+    "INDEX_SOURCES",
+    "LIST_SOURCES",
     "MODES",
+    "PROPOSE_SOURCES",
     "SOURCES",
+    "SourceOffError",
     "SourceResult",
     "check_claude_sessions",
     "check_paths",
@@ -302,8 +362,11 @@ __all__ = [
     "connect_gdrive",
     "connect_imap",
     "read_sources",
+    "source_enabled",
+    "source_modes",
     "sources_path",
     "status",
+    "sync_allowed",
     "trello_mcp_entry",
     "write_sources",
 ]

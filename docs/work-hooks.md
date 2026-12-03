@@ -198,6 +198,17 @@ exists only when work mode is on and `start` launched the server.
 | `server/app.py` | `create_app`, before the static mount | `work.start.mount_bootstrap` (adds the one-shot `POST /work-auth/exchange`; a no-op unless work mode is on, an access key is set and `start` passed a token hash) | `test_bootstrap_route.py::test_create_app_mounts_bootstrap_hook` (off: `test_bootstrap_route.py::test_exchange_not_mounted_when_off`) |
 | `frontend/src/main.tsx` (repository path) | pre-render, after `initApiBase` | `consumeBootstrapToken` from `frontend/src/work/bootstrap.ts` (a no-op without the `#ojw=` hash) | `test_bootstrap_route.py::test_main_tsx_calls_bootstrap`, `frontend/src/work/bootstrap.test.ts` |
 
+## Sources
+
+Each work source is `off`, `read` or `propose` in `work-sources.toml`. Mail,
+Drive and Claude sessions connectors are refused while their source is off;
+other connectors are untouched. With work mode off neither hook acts.
+
+| File | Function | What it calls | Covering test |
+|---|---|---|---|
+| `connectors/sync_engine.py` | `SyncEngine.sync`, after `connector_id` is read | `work.sources.sync_allowed` (raises `SourceOffError` before any checkpoint write; an invalid sources file raises `WorkModeError`) | `test_source_modes.py::test_sync_refused_when_off`, `test_source_modes.py::test_invalid_file_stops_sync` (off: `test_source_modes.py::test_work_off_means_unrestricted`) |
+| `tools/digest_collect.py` | `DigestCollectTool.execute`, first lines of the source loop | `work.sources.source_enabled` (an off source is skipped with `Connector '<id>' is off`) | `test_source_modes.py::test_digest_collect_skips_off_source` (off: `test_source_modes.py::test_digest_collect_work_off_unchanged`) |
+
 ## Work page
 
 Task changes made through the upstream task routes are logged to the work
